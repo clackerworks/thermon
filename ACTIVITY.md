@@ -12,12 +12,12 @@
 - Reviewed Concepts 7 (TDR) and 8 (FDR). Both still need measurable pass/fail criteria (detectable temperature change, localization error, repeatability, cable families) before approaches can be compared.
 - Installed `pynanovna` 1.1.0 in a repo-local `.venv`. The NanoVNA-H (firmware 0.4.5) was detected on COM4 and completed one uncalibrated test sweep.
 - Bench connection: CH0 center to conductor 1, CH1 center to conductor 2, both shields to the braid. Diagram added as a whiteboard under the Concept 8 page.
-- Details and next steps are in `NANOVNA_TEST_SETUP.md`.
+- Details and next steps are in `onetrace-tdr/TEST_SETUP.md`.
 
 ## 2026-12-14 - NanoVNA open/short TDR-style check
 
 - Captured repeatable, uncalibrated 101-point S11 sweeps (10 kHz-249.99 MHz) with CH1 disconnected and CH0 tested against both heat-trace conductors.
 - Open ends produced a positive echo near 11.2-11.4 ns; shorting the tested conductor to braid at the far end produced a negative echo near 11.8-11.9 ns. The open/short response was consistent on both conductors.
 - This confirms a useful relative setup check, not the cable velocity factor; the delay includes the coax leads. No thermal/localization test was performed.
-- Detailed setup, measurements, caveats, and capture filenames are in `NANOVNA_TDR_EXPERIMENT.md`.
+- Detailed setup, measurements, caveats, and capture filenames are in `onetrace-tdr/TDR_EXPERIMENT.md`.
 - Follow-up: with the 8 in RG-149 VNA lead and 26.5 in sample length recorded, the rough heat-trace velocity-factor estimate is 0.47 (about 0.45-0.49), assuming 0.66-0.70 for the lead. This remains unconfirmed pending a direct lead-delay/reference-plane measurement.

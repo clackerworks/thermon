@@ -5,7 +5,7 @@ Include Quote number and each line item from quote.
 
 make sure project code and charge account are correct.
 
-P.O.blank.xlsx
+Use the file at purchase-requests/P.O.blank.xlsx.
 
 Send Excel file to Robin.Fiebrich@thermon.com and request a PO# and CC manager for approval.
 

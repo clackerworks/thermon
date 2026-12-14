@@ -80,7 +80,7 @@ virtual environment with CH1 disconnected and the sample isolated and verified
 de-energized:
 
 ```powershell
-.\.venv\Scripts\python.exe .\nanovna_tdr.py --confirm-deenergized --output conductor2_open
+.\.venv\Scripts\python.exe .\onetrace-tdr\nanovna_tdr.py --confirm-deenergized --output .\onetrace-tdr\conductor2_open
 ```
 
 Use `--reference PATH` to overlay an existing CSV, and `--port` if the device
