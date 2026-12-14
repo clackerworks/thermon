@@ -72,9 +72,12 @@ spatial resolution beyond that supported by the sweep bandwidth.
 
 ## Saved captures
 
-The [capture script](nanovna_tdr.py) uses the repo's Python virtual environment
-and writes the same CSV and PNG formats. With CH1 disconnected and the sample
-isolated and verified de-energized:
+The [capture script](nanovna_tdr.py) prints a table of the three strongest
+reflections per trace in the 5-40 ns window, ranked by absolute response. The
+table shows round-trip delay from the VNA port and signed normalized response.
+The script also saves the raw CSV and plot PNG. Run it in the repo's Python
+virtual environment with CH1 disconnected and the sample isolated and verified
+de-energized:
 
 ```powershell
 .\.venv\Scripts\python.exe .\nanovna_tdr.py --confirm-deenergized --output conductor2_open

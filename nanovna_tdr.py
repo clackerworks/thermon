@@ -60,6 +60,7 @@ def plot_traces(captures, output):
     delay_ns = np.arange(nfft) * 1e9 / (nfft * (FREQUENCIES[1] - FREQUENCIES[0]))
     mask = delay_ns <= 45
     fig, ax = plt.subplots(figsize=(8, 4), layout="constrained")
+    reflections = []
     for label, traces in captures:
         median = np.median(traces.real, axis=1) + 1j * np.median(traces.imag, axis=1)
         spectrum = median * taper
@@ -68,8 +69,14 @@ def plot_traces(captures, output):
         peaks = find_peaks(np.abs(curve))[0]
         peaks = peaks[(delay_ns[peaks] >= 5) & (delay_ns[peaks] <= 40)]
         strongest = sorted(peaks, key=lambda k: abs(curve[k]), reverse=True)[:3]
-        echoes = ", ".join(f"{delay_ns[k]:.1f} ns ({curve[k]:+.3f})" for k in strongest)
-        print(f"{label}: S11 at 10 kHz {median[0]:+.4f}; strongest echoes: {echoes or 'none'}")
+        print(f"{label}: S11 at 10 kHz {median[0]:+.4f}")
+        if strongest:
+            reflections.extend(
+                (label, str(rank), f"{delay_ns[k]:.1f}", f"{curve[k]:+.3f}")
+                for rank, k in enumerate(strongest, start=1)
+            )
+        else:
+            reflections.append((label, "-", "-", "No peaks"))
         ax.plot(delay_ns[mask], curve[mask], label=label)
     ax.set(
         xlabel="Round-trip delay from VNA port (ns)",
@@ -82,6 +89,20 @@ def plot_traces(captures, output):
     with output.open("xb") as file:
         fig.savefig(file, format="png", dpi=160)
     plt.close(fig)
+    print_reflection_table(reflections)
+
+
+def print_reflection_table(reflections):
+    header = ("Trace", "Rank", "Round-trip delay (ns)", "Normalized response")
+    rows = [header, *reflections]
+    widths = [max(map(len, column)) for column in zip(*rows)]
+    print("\nReflections (up to 3 strongest per trace, 5-40 ns from the VNA port)")
+    for i, (label, *values) in enumerate(rows):
+        print(" | ".join([label.ljust(widths[0]), *(
+            value.rjust(width) for value, width in zip(values, widths[1:])
+        )]))
+        if i == 0:
+            print("-+-".join("-" * width for width in widths))
 
 
 def main():
