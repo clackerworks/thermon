@@ -39,3 +39,9 @@
 - With CH0 SOL correction, open and shorted far ends gave opposite echo polarity on both conductors of the 26.25 in sample. Envelope timing gave the same velocity factor (VF) for either termination within 0.6%.
 - The 86.25 in sample gave an envelope VF of 0.555. Before its length was known, that VF predicted 157.6 in for a third sample; it measured 158 in (-0.25%).
 - The 26.25 in sample reads about 0.95 ns late (VF about 0.49), probably because its far-end echo overlaps the connection reflection at the current 250 MHz span. Use envelope timing and VF about 0.555 for samples of about 7 ft or longer. See [the retest](onetrace-tdr/TDR_EXPERIMENT.md#2026-12-15-calibrated-length-retest).
+
+## 2026-12-15 14:37 CST (UTC-06:00) - 900 MHz TDR length retest
+
+- Recalibrated CH0 to 900 MHz and remeasured the 26.25 in, 86.25 in, and 158 in samples (conductor 1 open). The cable-entry reflection now separates from the far-end echo.
+- Measured from each sample's cable-entry reflection, VF was 0.581, 0.581, and 0.577. A three-length fit gives VF 0.572 and a 0.45 ns connection delay, with every sample within about 0.5 in.
+- The 250 MHz short-sample error came mostly from overlapping echoes. VF depends on the sweep band (about 0.58 here versus 0.555 at 250 MHz), and the 158 in echo is weak (0.014). See [the 900 MHz retest](onetrace-tdr/TDR_EXPERIMENT.md#2026-12-15-900-mhz-calibrated-retest).

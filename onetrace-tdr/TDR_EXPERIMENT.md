@@ -217,3 +217,58 @@ Capture basenames (`.csv` and `.png` in the session files directory):
 - `nanovna_heattrace_26p25in_conductor2_short_ch0_sol_20261215_185221`
 - `nanovna_heattrace_86p25in_conductor1_open_ch0_sol_20261215_185706`
 - `nanovna_heattrace_unknown_conductor1_open_ch0_sol_20261215_200601` (158 in)
+
+## 2026-12-15 900 MHz calibrated retest
+
+Recalibrated CH0 (open, short, 50 ohm load at the CH0 connector) over
+10 kHz to 900 MHz, 101 points, about 9 MHz steps, and repeated the open-end
+length test. Above about 300 MHz the NanoVNA-H uses harmonic mode, so raw
+sweeps are noisier; repeats still agreed within 0.03 ns. The sweep covers
+about 111 ns of round-trip time before echoes wrap around. Conductor 1 was
+tested against the braid with CH1 disconnected; each sample was isolated and
+verified de-energized. The lead with the SMA/PCB attached and the pads open
+measured 2.09 ns, within 0.03 ns of the 250 MHz lead reference, so that
+reference likely already included the PCB.
+
+The wider sweep separates the reflection where the cable joins the PCB (the
+cable-entry reflection, signed about -0.22 to -0.27, so the
+conductor-to-braid impedance is well below 50 ohms) from the far-end echo.
+
+| Sample | Cable-entry reflection | Far-end echo | Minus lead + PCB (2.09 ns) | VF from cable-entry reflection |
+|---|---:|---:|---:|---:|
+| 26.25 in | 2.75 ns | 10.40 ns (0.256) | 8.31 ns | 0.581 |
+| 86.25 in | 2.80 ns | 27.97 ns (0.057) | 25.87 ns | 0.581 |
+| 158 in | 3.07 ns | 49.45 ns (0.014) | 47.36 ns | 0.577 |
+
+All times are envelope peaks, round trip from CH0.
+
+- **Short-sample discrepancy:** the 26.25 in VF moved from 0.491 at 250 MHz
+  to 0.535 from the lead reference and 0.581 from the cable-entry reflection.
+  Its first-to-second echo spacing gives 0.551. Most of the 250 MHz error came
+  from the connection and far-end echoes overlapping.
+- **Three-length fit:** delay after the lead + PCB reference against tape
+  length gives VF 0.572 and a 0.45 ns fixed connection delay. All three
+  samples are within 0.15 ns of the line, about 0.5 in. Using VF 0.581 from
+  the two shorter samples, the 158 in echo is predicted at 49.15 ns from its
+  cable-entry reflection; it measured 49.45 ns (159.0 in, +0.6%).
+- **Cable entry:** the entry reflection varies by sample (2.75-3.07 ns),
+  probably because each end is prepared differently. Referencing each sample's
+  own entry reflection removes that variation.
+- **Frequency dependence:** VF is about 0.58 in this sweep and about 0.555 at
+  250 MHz, consistent with a lossy line. Use a VF from the same span and
+  timing method.
+- **Timing method:** signed-peak VF drifts with length (0.523, 0.551, 0.547
+  from the lead reference), and the 86.25 in signed echo spacing grew from
+  26.85 to 27.10 ns, consistent with pulse broadening. Use the envelope peak
+  for length.
+- **Echo strength:** the far-end envelope echo fell from 0.256 to 0.057 to
+  0.014. Cables much longer than about 13 ft may need a lower top frequency.
+
+Calibration and capture files are in the session files directory:
+`nanovna_ch0_input_sol_900mhz_20261215.cal` (with the open, short, and load
+CSVs), `nanovna_lead_pcb_open_ch0_sol900_20261215_202821`,
+`nanovna_heattrace_26p25in_conductor1_open_ch0_sol900_20261215_202912`,
+`nanovna_heattrace_86p25in_conductor1_open_ch0_sol900_20261215_203215`, and
+`nanovna_heattrace_158in_conductor1_open_ch0_sol900_20261215_203434`.
+The first lead capture (`..._202700`) was taken with the 50 ohm load still on
+CH0 and is not used.
