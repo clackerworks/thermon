@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NanoVNA | Sweep bench</title>
+<style>
+:root{color-scheme:dark;font:16px/1.5 system-ui,sans-serif;background:#10171d;color:#eef4f7}
+body{max-width:980px;margin:auto;padding:1.5rem}h1{font-size:2rem;margin:.2rem 0}p{margin:.5rem 0}
+section,fieldset{background:#19242c;border:1px solid #3b505e;border-radius:8px;padding:1rem;margin:1rem 0}
+.controls{display:flex;flex-wrap:wrap;gap:1rem;align-items:end}label{display:block}
+input,select,button{font:inherit;padding:.35rem .5rem}input[type=number]{width:8rem}
+button{cursor:pointer}button:disabled{cursor:default}.primary{background:#a2e8ca;color:#10171d;border-radius:4px}
+.note,small{color:#aec2cc}svg{width:100%;height:auto;background:#111b23;margin-top:.7rem}#marker{width:100%}
+.ch0{color:#7cdeff}.ch1{color:#ffb36b}output{font-variant-numeric:tabular-nums}fieldset{min-width:0}
+</style>
+<header><small>INSTRUMENTS / RF BENCH</small><h1>NanoVNA sweep bench</h1>
+<p>CH0 sends the signal. Measure <b class="ch0">S11 reflection</b> at CH0 and <b class="ch1">S21 transmission</b> at CH1 from the same sweep.</p></header>
+<form id="form"><fieldset id="settings"><legend>Sweep setup</legend>
+<div class="controls"><label>Source<br><select id="port"><option value="demo">Demo (synthetic)</option></select></label>
+<button id="refresh" type="button">Refresh ports</button>
+<label>Start (MHz)<br><input id="start" type="number" value="0.01" min=".01" max="900" step=".000001" required></label>
+<label>Stop (MHz)<br><input id="stop" type="number" value="249.99" min=".01" max="900" step=".000001" required></label>
+<label>Points<br><input id="points" type="number" value="101" min="2" max="101" required></label></div>
+<p><label><input id="safe" type="checkbox"> Both ports are disconnected from external power; the setup is isolated and verified de-energized.</label></p>
+<label><input id="correct" type="checkbox" disabled> Apply loaded CH0 SOL correction</label>
+<small id="calInfo"></small><p class="note">S21 has no host correction. Reverse the device under test and sweep again to measure the opposite direction.</p>
+<button class="primary" id="run" disabled>Run single sweep</button></fieldset></form>
+<p id="status" role="status">Looking for USB instruments...</p>
+<section><div class="controls"><label>Trace view<br><select id="view"><option value="db">Magnitude (dB)</option><option value="phase">Phase (degrees)</option></select></label>
+<button id="csv" disabled>Export complex CSV</button></div>
+<p id="caption" class="note">No measurement yet.</p><svg id="plot" viewBox="0 0 840 320" role="img" aria-label="Sweep chart"></svg>
+<label>Frequency marker<input id="marker" type="range" min="0" max="0" value="0" disabled></label>
+<output id="reading"></output></section>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+let token, calibration, trace;
+function optionsChanged() {
+  const demo = el("port").value === "demo";
+  el("safe").required = !demo;
+  el("correct").disabled = demo || !calibration;
+  if (el("correct").disabled) el("correct").checked = false;
+}
+async function refresh() {
+  el("settings").disabled = true;
+  try {
+    const r = await fetch("/api/status");
+    if (!r.ok) throw Error("Server unavailable.");
+    const s = await r.json(), previous = el("port").value;
+    token = s.token; calibration = s.cal;
+    el("port").replaceChildren(new Option("Demo (synthetic)", "demo"), ...s.ports.map(p => new Option(p,p)));
+    if (s.ports.includes(previous)) el("port").value = previous;
+    el("calInfo").textContent = calibration || "No host calibration loaded.";
+    optionsChanged(); el("run").disabled = false;
+    el("status").textContent = s.ports.length ? `Detected: ${s.ports.join(", ")}. Select a port for a live sweep.` : "No instrument detected. Demo is available.";
+  } catch (e) { el("status").textContent = e.message; el("run").disabled = true; }
+  finally { el("settings").disabled = false; }
+}
+el("refresh").onclick = refresh;
+el("port").onchange = () => { el("safe").checked = false; optionsChanged(); };
+el("form").onsubmit = async event => {
+  event.preventDefault();
+  const request = {port:el("port").value, start:Math.round(+el("start").value*1e6),
+    stop:Math.round(+el("stop").value*1e6), points:+el("points").value,
+    safe:el("safe").checked, correct:el("correct").checked};
+  el("settings").disabled = true; el("status").textContent = "Acquiring sweep...";
+  try {
+    const r = await fetch("/api/sweep",{method:"POST",headers:{"Content-Type":"application/json","X-VNA-Token":token},body:JSON.stringify(request)});
+    if (!r.headers.get("content-type")?.includes("application/json")) throw Error("Server unavailable or restarted. Refresh ports.");
+    const data = await r.json();
+    if (!r.ok) throw Error(data.error);
+    trace = data;
+    el("caption").textContent = `${data.source} | ${data.calibration} | ${data.rows.length} points`;
+    el("marker").max = data.rows.length-1; el("marker").value = Math.floor(data.rows.length/2);
+    el("marker").disabled = el("csv").disabled = false;
+    draw(); el("status").textContent = "Sweep complete.";
+  } catch(e) { el("status").textContent = `${e.message}${trace ? " Showing previous sweep." : ""}`; }
+  finally { el("settings").disabled = false; }
+};
+function draw() {
+  if (!trace) return;
+  const rows = trace.rows, db = el("view").value === "db";
+  const value = (re,im) => db ? 20*Math.log10(Math.max(1e-12,Math.hypot(re,im))) : Math.atan2(im,re)*180/Math.PI;
+  const a = rows.map(r=>value(r[1],r[2])), b = rows.map(r=>value(r[3],r[4]));
+  const lo = db ? Math.min(-10,10*Math.floor(Math.min(...a,...b)/10)) : -180;
+  const hi = db ? Math.max(0,10*Math.ceil(Math.max(...a,...b)/10)) : 180;
+  const f0=rows[0][0], f1=rows[rows.length-1][0], x=f=>62+750*(f-f0)/(f1-f0), y=v=>262-236*(v-lo)/(hi-lo);
+  const svg=el("plot"); svg.replaceChildren();
+  function add(tag,attrs,text) {
+    const node=document.createElementNS("http://www.w3.org/2000/svg",tag);
+    for (const [k,v] of Object.entries(attrs)) node.setAttribute(k,v);
+    if (text !== undefined) node.textContent=text;
+    svg.append(node);
+  }
+  for(let i=0;i<=4;i++) {
+    const v=lo+(hi-lo)*i/4, f=f0+(f1-f0)*i/4;
+    add("line",{x1:62,x2:812,y1:y(v),y2:y(v),stroke:"#344957"});
+    add("text",{x:54,y:y(v)+4,fill:"#bdced7","text-anchor":"end"},v.toFixed(1));
+    add("text",{x:x(f),y:286,fill:"#bdced7","text-anchor":"middle"},(f/1e6).toFixed(2));
+  }
+  add("text",{x:420,y:310,fill:"#bdced7","text-anchor":"middle"},"Frequency (MHz)");
+  for (const [values,color] of [[a,"#7cdeff"],[b,"#ffb36b"]])
+    add("polyline",{points:values.map((v,i)=>`${x(rows[i][0])},${y(v)}`).join(" "),stroke:color,fill:"none","stroke-width":2});
+  const i=+el("marker").value, pos=x(rows[i][0]), unit=db?"dB":"deg";
+  add("line",{x1:pos,x2:pos,y1:20,y2:262,stroke:"white","stroke-dasharray":"3 4"});
+  el("reading").textContent=`${rows[i][0]/1e6} MHz | S11: ${a[i].toFixed(2)} ${unit} | S21: ${b[i].toFixed(2)} ${unit}`;
+}
+el("view").onchange = draw; el("marker").oninput = draw;
+el("csv").onclick = () => {
+  const csv = ["freq_hz,s11_re,s11_im,s21_re,s21_im",...trace.rows.map(r=>r.join(","))].join("\r\n");
+  const url=URL.createObjectURL(new Blob([csv],{type:"text/csv"})), link=document.createElement("a");
+  link.href=url; link.download=`nanovna-${trace.source}-${trace.calibration.startsWith("Host")?"s11-sol":"no-host-cal"}-${Date.now()}.csv`;
+  link.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+refresh();
+</script></html>

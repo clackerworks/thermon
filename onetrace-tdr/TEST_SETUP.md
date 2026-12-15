@@ -35,6 +35,21 @@ Related Confluence pages:
 
 ## Cable connection (as reported)
 
+For the local browser interface, run this from the repo root, then open
+`http://127.0.0.1:8765`:
+
+```powershell
+.\.venv\Scripts\python.exe .\onetrace-tdr\nanovna_web.py
+```
+
+Select **Demo** for synthetic traces or a detected USB port for an instrument
+sweep. Both plots and the CSV come from the same forward sweep (S11 and S21);
+S12 and S22 require reversing the device under test. To enable the optional
+CH0 correction, start the server with `--cal "path\to\file.cal"` and select
+the correction in the UI. Use the same instrument settings, frequency grid,
+and reference plane as the calibration. It does not correct S21. Stop the
+server with Ctrl+C. Opening the page does not start a sweep.
+
 ```
 NanoVNA-H                         Heat-trace cable
 
