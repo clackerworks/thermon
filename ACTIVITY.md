@@ -33,3 +33,9 @@
 - Recorded sample dimensions of 7.4 mm bus-to-bus center spacing and a 0.5 mm gap from conductor 1's copper surface to the inside of the braid. Verified 16 AWG (1.3 mm2) bus wires in the HTSX datasheet.
 - Measured bus-to-bus DC resistance of 152.1 ohms on the 26 in sample at a uniform 24 C, and 44.2 ohms on the 7.25 ft sample. The longer reading was 2.8% below the inverse-length prediction. These readings estimate DC shunt conductance, not RF characteristic impedance.
 - Published the revised cross-section and RLGC schematic on [OneTrace Concept 8: FDR](https://thermon.atlassian.net/wiki/spaces/~712020cf7fa701ce6241c890bc9d7d25775b77/pages/4991582223/OneTrace+Concept+8+FDR). See [measurement details and assumptions](onetrace-tdr/TDR_EXPERIMENT.md#2026-12-15-htsx-cross-section-and-dc-model).
+
+## 2026-12-15 14:15 CST (UTC-06:00) - Calibrated TDR length retest
+
+- With CH0 SOL correction, open and shorted far ends gave opposite echo polarity on both conductors of the 26.25 in sample. Envelope timing gave the same velocity factor (VF) for either termination within 0.6%.
+- The 86.25 in sample gave an envelope VF of 0.555. Before its length was known, that VF predicted 157.6 in for a third sample; it measured 158 in (-0.25%).
+- The 26.25 in sample reads about 0.95 ns late (VF about 0.49), probably because its far-end echo overlaps the connection reflection at the current 250 MHz span. Use envelope timing and VF about 0.555 for samples of about 7 ft or longer. See [the retest](onetrace-tdr/TDR_EXPERIMENT.md#2026-12-15-calibrated-length-retest).

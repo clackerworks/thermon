@@ -154,3 +154,66 @@ temperature response curve.
 
 The [published diagram](https://thermon.atlassian.net/wiki/spaces/~712020cf7fa701ce6241c890bc9d7d25775b77/pages/4991582223/OneTrace+Concept+8+FDR)
 shows the measured dimensions and bus-to-bus RLGC cell. It is not to scale.
+
+## 2026-12-15 calibrated length retest
+
+Repeated the open/short and length checks with the CH0 SOL calibration from the
+[baseline check](#2026-12-15-browser-baseline-check) applied to S11 (10 kHz to
+249.99 MHz, 101 points, three sweeps per state, identical within the reported
+precision). Conductor 1 or 2 was tested against the braid with CH1 disconnected,
+and each sample was isolated and verified de-energized. The samples attach
+through an SMA connector and a 1 in PCB. Lengths were measured by tape.
+
+Delays are round trip from the calibrated CH0 port. The envelope is the
+magnitude of a Hann-windowed inverse transform; the signed response is the
+low-pass transform used in the 2026-12-14 test. The open test lead measured
+2.12 ns (+0.995) and is subtracted from each sample delay. It was not recorded
+whether the PCB was attached during that lead measurement.
+
+| Sample | Far end | Signed peak | Envelope peak | Envelope VF |
+|---|---|---:|---:|---:|
+| 26.25 in, conductor 1 | Open | +0.606 at 11.26 ns | 11.18 ns | 0.491 |
+| 26.25 in, conductor 1 | Short | -0.613 at 11.79 ns | 11.13 ns | 0.494 |
+| 26.25 in, conductor 2 | Open | +0.604 at 11.40 ns | 11.33 ns | 0.483 |
+| 26.25 in, conductor 2 | Short | -0.615 at 11.94 ns | 11.33 ns | 0.483 |
+| 86.25 in, conductor 1 | Open | +0.364 at 29.27 ns | 28.47 ns | 0.555 |
+| 158 in (measured after the blind estimate), conductor 1 | Open | +0.270 at 51.54 ns | 50.27 ns | 0.556 |
+
+- **Open versus short:** the far-end echo polarity reversed on both conductors.
+  With envelope timing, open and short gave the same VF within 0.6%. The signed
+  peak moved about 0.54 ns later when shorted, so it is used only to identify
+  the termination.
+- **Blind length check:** before the 158 in length was known, the 86.25 in
+  envelope VF (0.555) predicted 157.6 in (-0.4 in, -0.25%). The signed peak
+  at VF 0.54 predicted 157.5 in. A fixed connection delay fitted from the two
+  shorter samples predicted 160.4-161.9 in and is rejected.
+- **Long-sample fit:** the 86.25 in and 158 in envelope delays give VF 0.558
+  and about 0.14 ns of fixed delay (signed peak: VF 0.546, about 0.38 ns).
+  That fixed delay is consistent with the SMA and PCB, but two points do not
+  establish it.
+- **Short sample:** the 26.25 in envelope echo is about 0.95 ns later than the
+  long-sample fit predicts (about 3 in). The likely cause is overlap with the
+  connection reflection at this sweep's roughly 4 ns two-echo resolution,
+  which is not yet confirmed. Echo-to-echo spacing gave VF about 0.48 for the
+  short sample and 0.55 for the 86.25 in sample, so the lead delay is not the
+  cause.
+- **Working rule:** for samples of about 7 ft or longer, use the envelope
+  peak, subtract 2.12 ns, and use VF about 0.555. This is based on two
+  samples. Shorter samples need a wider calibrated sweep (up to 900 MHz,
+  about 1.1 ns resolution) before using this rule.
+
+This supersedes the 2026-12-14 VF estimate of about 0.47, which used an
+estimated lead delay and the 26.5 in length recorded then; the same sample now
+measures 26.25 in. The Concept 8 page also recorded a provisional 0.54 from an
+earlier 7.25 ft measurement; the 86.25 in sample in this retest is consistent
+with that.
+
+Capture basenames (`.csv` and `.png` in the session files directory):
+
+- `nanovna_open_test_lead_ch0_sol_20261215_184408`
+- `nanovna_heattrace_26p25in_conductor1_open_ch0_sol_20261215_184709`
+- `nanovna_heattrace_26p25in_conductor1_short_ch0_sol_20261215_184851`
+- `nanovna_heattrace_26p25in_conductor2_open_ch0_sol_20261215_185102`
+- `nanovna_heattrace_26p25in_conductor2_short_ch0_sol_20261215_185221`
+- `nanovna_heattrace_86p25in_conductor1_open_ch0_sol_20261215_185706`
+- `nanovna_heattrace_unknown_conductor1_open_ch0_sol_20261215_200601` (158 in)
