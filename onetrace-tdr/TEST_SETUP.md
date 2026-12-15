@@ -16,6 +16,17 @@ Related Confluence pages:
 | USB | VID:PID 0483:5740, enumerates as `USB Serial Device (COM4)` |
 | Range at power-up | 10 kHz to 249.99 MHz, 101 points |
 
+### CH0 reflection block diagram
+
+![NanoVNA-H CH0 reflection measurement chain](images/nanovna-ch0-reflection-block-diagram.png)
+
+Signal path for the HTSX VF/TDR measurements: synthesizer, bridge, mixers,
+codec and MCU; the lead, PCB adapter and cable; the reflections seen at CH0;
+and the PC processing (SOL correction, windowed IFFT, envelope peaks, VF).
+NanoVNA-H internals follow the published design and were not verified on this
+unit. Graphics canvas scene:
+[nanovna-ch0-reflection-block-diagram.json](images/nanovna-ch0-reflection-block-diagram.json).
+
 ## Host software
 
 - Python 3.14 virtual environment at `.venv` (git-ignored).

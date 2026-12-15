@@ -54,3 +54,7 @@
 ## 2026-12-15 15:58 CST (UTC-06:00) - SMA/PCB interface photo
 
 - Added a photo and notes on the two-SMA PCB adapter used for the HTSX samples to [TEST_SETUP.md](onetrace-tdr/TEST_SETUP.md#sma-pcb-interface-2026-12-15), linked from [VF_PROCEDURE.md](onetrace-tdr/VF_PROCEDURE.md).
+
+## 2026-12-15 16:55 CST (UTC-06:00) - CH0 reflection block diagram
+
+- Added a NanoVNA-H CH0 reflection block diagram (instrument, fixture, reflections and PC processing) to [TEST_SETUP.md](onetrace-tdr/TEST_SETUP.md#ch0-reflection-block-diagram), with the graphics-canvas scene JSON.
