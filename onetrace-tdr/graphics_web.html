@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Graphics canvas</title>
+<style>
+:root{color-scheme:dark;font:16px/1.5 system-ui;background:#10171d;color:#eef4f7}
+body{max-width:1100px;margin:auto;padding:1.5rem}h1{margin:.2rem 0}svg{display:block;width:100%;height:auto;border:1px solid #405461;border-radius:6px;margin:1rem 0}
+textarea{box-sizing:border-box;width:100%;height:17rem;font:14px/1.4 monospace}button{font:inherit;padding:.4rem .8rem;cursor:pointer}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}summary{cursor:pointer}#status{color:#a2e8ca}
+</style>
+<h1 id="title">Graphics canvas</h1><p id="status" role="status">Connecting...</p>
+<svg id="canvas" viewBox="0 0 1000 600" role="img" aria-label="Graphics canvas"></svg>
+<details><summary>JSON editor and API</summary>
+<p>Coordinates are canvas units (origin at top left; y increases downward).
+POST replaces the complete scene; the viewer checks for updates twice a second.
+Scenes are held in memory until the server stops.</p>
+<textarea id="editor" aria-label="Scene JSON" spellcheck="false">{
+  "width": 1000, "height": 600, "title": "Example drawing",
+  "background": "#10171d",
+  "commands": [
+    {"type":"rect","x":40,"y":40,"width":200,"height":120,"fill":"#253e4a"},
+    {"type":"circle","cx":340,"cy":100,"r":50,"fill":"#a2e8ca"},
+    {"type":"line","x1":40,"y1":220,"x2":900,"y2":220,"stroke":"#aec2cc"},
+    {"type":"polyline","points":[[40,400],[200,260],[400,390],[700,300]],"stroke":"#7cdeff"},
+    {"type":"text","x":40,"y":500,"text":"Any plot, diagram, or annotation","fill":"#eef4f7","fontSize":24}
+  ]
+}</textarea>
+<button id="publish" disabled>Display scene</button>
+<p>API: <code>GET /api/status</code> returns a session token. Send JSON to
+<code>POST /api/scene</code> with <code>X-Graphics-Token</code>.
+<code>GET /api/scene</code> returns the current scene and revision.</p>
+<p>Types: <code>line(x1,y1,x2,y2)</code>, <code>rect(x,y,width,height)</code>,
+<code>circle(cx,cy,r)</code>, <code>text(x,y,text)</code>,
+<code>polyline(points:[[x,y],...])</code>. Common optional attributes:
+<code>stroke</code>, <code>fill</code> (#RRGGBB or none), <code>strokeWidth</code>.
+Text also supports <code>fontSize</code> and <code>anchor</code> (start, middle, end).
+No scripts, external images, or HTML are accepted as drawing commands.</p>
+<pre>$base = 'http://127.0.0.1:8766'
+$session = Invoke-RestMethod "$base/api/status"
+Invoke-RestMethod "$base/api/scene" -Method Post -ContentType 'application/json' `
+  -Headers @{'X-Graphics-Token'=$session.token} `
+  -Body (Get-Content -Raw -LiteralPath 'scene.json')</pre>
+</details>
+<script>
+"use strict";
+const el=id=>document.getElementById(id);
+let revision=-1, token;
+function render(scene) {
+  const svg=el("canvas");
+  svg.replaceChildren();
+  svg.setAttribute("viewBox",`0 0 ${scene.width} ${scene.height}`);
+  svg.setAttribute("aria-label",scene.title || "Graphics canvas");
+  svg.style.background=scene.background || "#10171d";
+  el("title").textContent=scene.title || "Graphics canvas";
+  for(const command of scene.commands) {
+    const node=document.createElementNS("http://www.w3.org/2000/svg",command.type);
+    const fields={line:["x1","y1","x2","y2"],rect:["x","y","width","height"],circle:["cx","cy","r"],text:["x","y"],polyline:[]};
+    for(const field of fields[command.type]) node.setAttribute(field,command[field]);
+    node.setAttribute("stroke",command.stroke ?? (command.type==="text" ? "none" : "#7cdeff"));
+    node.setAttribute("fill",command.fill ?? (command.type==="text" ? "#eef4f7" : "none"));
+    node.setAttribute("stroke-width",command.strokeWidth ?? 2);
+    if(command.type==="text") {
+      node.textContent=command.text;
+      node.setAttribute("font-size",command.fontSize ?? 18);
+      node.setAttribute("text-anchor",command.anchor ?? "start");
+    }
+    if(command.type==="polyline") node.setAttribute("points",command.points.map(p=>p.join(",")).join(" "));
+    svg.append(node);
+  }
+}
+async function request(path,options) {
+  const r=await fetch(path,options);
+  const data=await r.json();
+  if(!r.ok) throw Error(data.error || "Request failed.");
+  return data;
+}
+async function poll() {
+  try {
+    const session=await request("/api/status");
+    if(token!==session.token) {revision=-1;token=session.token;}
+    el("publish").disabled=false;
+    const data=await request("/api/scene");
+    if(data.revision!==revision) {render(data.scene);revision=data.revision;}
+    el("status").textContent=`Connected | Scene revision ${revision}`;
+  } catch(e) {el("status").textContent=e.message;el("publish").disabled=true;}
+  setTimeout(poll,500);
+}
+el("publish").onclick=async()=>{
+  el("publish").disabled=true;
+  try {
+    await request("/api/scene",{method:"POST",headers:{"Content-Type":"application/json","X-Graphics-Token":token},body:el("editor").value});
+    const data=await request("/api/scene");render(data.scene);revision=data.revision;
+    el("status").textContent=`Displayed scene revision ${revision}`;
+  } catch(e) {el("status").textContent=e.message;}
+  finally {el("publish").disabled=false;}
+};
+poll();
+</script></html>
