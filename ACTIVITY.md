@@ -50,3 +50,7 @@
 
 - Documented the velocity-factor procedure (calibration, lead reference, sample captures, and calculations) in [VF_PROCEDURE.md](onetrace-tdr/VF_PROCEDURE.md).
 - Added `onetrace-tdr/nanovna_vf.py` to capture standards, build the 900 MHz CH0 calibration, capture corrected sweeps, and compute VF and the length fit. It reproduced the 2026-12-15 results from the saved captures, and a live recapture of the 158 in sample matched within 0.013 ns.
+
+## 2026-12-15 15:58 CST (UTC-06:00) - SMA/PCB interface photo
+
+- Added a photo and notes on the two-SMA PCB adapter used for the HTSX samples to [TEST_SETUP.md](onetrace-tdr/TEST_SETUP.md#sma-pcb-interface-2026-12-15), linked from [VF_PROCEDURE.md](onetrace-tdr/VF_PROCEDURE.md).

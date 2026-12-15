@@ -20,7 +20,8 @@ using [`nanovna_vf.py`](nanovna_vf.py).
 - NanoVNA-H with scan firmware on COM4, run from the repo's `.venv`.
 - SMA open, short and 50 ohm load calibration standards.
 - The test lead and SMA/PCB interface used for the samples. Do not change
-  them between the lead reference and the sample captures.
+  them between the lead reference and the sample captures. See the photo and
+  notes in [TEST_SETUP.md](TEST_SETUP.md#sma-pcb-interface-2026-12-15).
 - Two or more samples of known length, measured by tape from the PCB pads to
   the cut end. Prepare each end the same way (strip length and fan-out).
 

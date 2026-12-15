@@ -103,6 +103,21 @@ CH1 center  --------------------  Conductor 2
 - **De-energized only:** isolate the cable from mains/controller and verify absence
   of voltage before connecting. Never connect the NanoVNA to energized heat-trace wiring.
 
+### SMA/PCB interface (2026-12-15)
+
+![HTSX sample on the two-SMA PCB adapter, CH0 lead to conductor 1](images/htsx-sma-pcb-interface-20261215.png)
+
+- Hand-cut copper-clad board with two edge-mount SMAs; isolation cuts give each
+  SMA its own centre trace with ground copper on both sides.
+- Conductor 1 to the right SMA (CH0 via the black lead); conductor 2 to the left
+  SMA, left open during the VF runs. CH1 disconnected.
+- Braid split into two twisted pigtails arched over to the outer ground pads.
+- The exposed bus wires, pigtails and traces are roughly 1 in of uncontrolled
+  line, consistent with the ~0.45 ns intercept in the 900 MHz length fit.
+- Possible improvements: strap the braid flat to the ground copper on both sides,
+  keep the bare conductors short, and terminate the unused SMA (50 ohm or
+  shorted to braid) and record which.
+
 ## Results so far
 
 1. **Detection:** `pynanovna` identified COM4 as a NanoVNA-H.
