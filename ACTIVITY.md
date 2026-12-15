@@ -45,3 +45,8 @@
 - Recalibrated CH0 to 900 MHz and remeasured the 26.25 in, 86.25 in, and 158 in samples (conductor 1 open). The cable-entry reflection now separates from the far-end echo.
 - Measured from each sample's cable-entry reflection, VF was 0.581, 0.581, and 0.577. A three-length fit gives VF 0.572 and a 0.45 ns connection delay, with every sample within about 0.5 in.
 - The 250 MHz short-sample error came mostly from overlapping echoes. VF depends on the sweep band (about 0.58 here versus 0.555 at 250 MHz), and the 158 in echo is weak (0.014). See [the 900 MHz retest](onetrace-tdr/TDR_EXPERIMENT.md#2026-12-15-900-mhz-calibrated-retest).
+
+## 2026-12-15 14:50 CST (UTC-06:00) - VF measurement procedure
+
+- Documented the velocity-factor procedure (calibration, lead reference, sample captures, and calculations) in [VF_PROCEDURE.md](onetrace-tdr/VF_PROCEDURE.md).
+- Added `onetrace-tdr/nanovna_vf.py` to capture standards, build the 900 MHz CH0 calibration, capture corrected sweeps, and compute VF and the length fit. It reproduced the 2026-12-15 results from the saved captures, and a live recapture of the 158 in sample matched within 0.013 ns.
