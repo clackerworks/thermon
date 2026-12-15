@@ -10,6 +10,7 @@ input,select,button{font:inherit;padding:.35rem .5rem}input[type=number]{width:8
 button{cursor:pointer}button:disabled{cursor:default}.primary{background:#a2e8ca;color:#10171d;border-radius:4px}
 .note,small{color:#aec2cc}svg{width:100%;height:auto;background:#111b23;margin-top:.7rem}#marker{width:100%}
 .ch0{color:#7cdeff}.ch1{color:#ffb36b}output{font-variant-numeric:tabular-nums}fieldset{min-width:0}
+[hidden]{display:none}
 </style>
 <header><small>INSTRUMENTS / RF BENCH</small><h1>NanoVNA sweep bench</h1>
 <p>CH0 sends the signal. Measure <b class="ch0">S11 reflection</b> at CH0 and <b class="ch1">S21 transmission</b> at CH1 from the same sweep.</p></header>
@@ -22,17 +23,47 @@ button{cursor:pointer}button:disabled{cursor:default}.primary{background:#a2e8ca
 <p><label><input id="safe" type="checkbox"> Both ports are disconnected from external power; the setup is isolated and verified de-energized.</label></p>
 <label><input id="correct" type="checkbox" disabled> Apply loaded CH0 SOL correction</label>
 <small id="calInfo"></small><p class="note">S21 has no host correction. Reverse the device under test and sweep again to measure the opposite direction.</p>
-<button class="primary" id="run" disabled>Run single sweep</button></fieldset></form>
+<button class="primary" id="run" disabled>Run single sweep</button>
+<button id="captureBaseline" disabled>Capture baseline</button>
+<button id="clearBaseline" type="button" disabled>Clear baseline</button>
+<p id="baselineInfo" class="note">No baseline captured. Baselines stay in this tab until it reloads.</p>
+<div class="controls">
+  <label>Pause between sweeps (s)<br><select id="sweepPause">
+    <option value="0.5">0.5</option><option value="1" selected>1</option><option value="2">2</option>
+    <option value="5">5</option><option value="10">10</option><option value="30">30</option>
+  </select></label>
+  <button id="startContinuous" disabled>Start continuous sweep</button>
+</div>
+</fieldset></form>
+<button id="stopContinuous" type="button" disabled>Stop continuous sweep</button>
 <p id="status" role="status">Looking for USB instruments...</p>
-<section><div class="controls"><label>Trace view<br><select id="view"><option value="db">Magnitude (dB)</option><option value="phase">Phase (degrees)</option></select></label>
+<section><div class="controls">
+<label>Trace data<br><select id="traceData">
+  <option value="current">Current sweep</option>
+  <option value="baseline" disabled>Baseline</option>
+  <option value="delta" disabled>Current - baseline</option>
+</select></label>
+<label>Trace view<br><select id="view"><option value="db">Magnitude (dB)</option><option value="phase">Phase (degrees)</option><option value="tdr">TDR (S11 reflection)</option><option value="waterfall">TDR waterfall (S11)</option></select></label>
 <button id="csv" disabled>Export complex CSV</button></div>
+<div id="tdrSettings" hidden>
+  <div class="controls">
+    <label>Delay window (ns)<br><input id="delayLimit" type="number" min="0" step="any" value="50"></label>
+    <label id="vfControl">Velocity factor (optional)<br><input id="vf" type="number" min="0" max="1" step="any" placeholder="e.g. 0.54"></label>
+    <button id="peak" disabled>Mark strongest echo</button>
+    <label id="colorControl" hidden>Color full scale (unitless)<br><input id="colorScale" type="number" min="0" step="any" placeholder="Auto"></label>
+    <button id="clearWaterfall" type="button" hidden disabled>Clear waterfall</button>
+  </div>
+  <p id="tdrNote" class="note"></p>
+</div>
 <p id="caption" class="note">No measurement yet.</p><svg id="plot" viewBox="0 0 840 320" role="img" aria-label="Sweep chart"></svg>
-<label>Frequency marker<input id="marker" type="range" min="0" max="0" value="0" disabled></label>
+<label id="markerControl"><span id="markerLabel">Frequency marker</span><input id="marker" type="range" min="0" max="0" value="0" disabled></label>
 <output id="reading"></output></section>
 <script>
 "use strict";
 const el = id => document.getElementById(id);
-let token, calibration, trace;
+const waterfallLimit = 60;
+const sweepHistory = [];
+let token, calibration, current, baseline, delta, trace, tdr;
 function optionsChanged() {
   const demo = el("port").value === "demo";
   el("safe").required = !demo;
@@ -49,65 +80,314 @@ async function refresh() {
     el("port").replaceChildren(new Option("Demo (synthetic)", "demo"), ...s.ports.map(p => new Option(p,p)));
     if (s.ports.includes(previous)) el("port").value = previous;
     el("calInfo").textContent = calibration || "No host calibration loaded.";
-    optionsChanged(); el("run").disabled = false;
+    optionsChanged(); el("run").disabled = el("captureBaseline").disabled = el("startContinuous").disabled = false;
     el("status").textContent = s.ports.length ? `Detected: ${s.ports.join(", ")}. Select a port for a live sweep.` : "No instrument detected. Demo is available.";
-  } catch (e) { el("status").textContent = e.message; el("run").disabled = true; }
+  } catch (e) { el("status").textContent = e.message; el("run").disabled = el("captureBaseline").disabled = el("startContinuous").disabled = true; }
   finally { el("settings").disabled = false; }
 }
 el("refresh").onclick = refresh;
 el("port").onchange = () => { el("safe").checked = false; optionsChanged(); };
+async function acquireSweep(request, sweepToken) {
+  const r = await fetch("/api/sweep",{method:"POST",headers:{"Content-Type":"application/json","X-VNA-Token":sweepToken},body:JSON.stringify(request)});
+  if (!r.headers.get("content-type")?.includes("application/json")) throw Error("Server unavailable or restarted. Refresh ports.");
+  const data = await r.json();
+  if (!r.ok) throw Error(data.error);
+  return {...data,sweepToken};
+}
+async function runContinuous(request, sweepToken, delay) {
+  const button = el("stopContinuous"), status = el("status");
+  let stopping = false, endPause, count = 0;
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    button.disabled = true;
+    if (endPause) endPause();
+    else status.textContent = "Stopping after the in-progress sweep...";
+  };
+  button.onclick = stop;
+  button.disabled = false;
+  window.addEventListener("pagehide", stop);
+  try {
+    while (!stopping) {
+      status.textContent = `Continuous: acquiring sweep ${count+1}...`;
+      current = await acquireSweep(request, sweepToken);
+      recordSweep(current);
+      updateComparison(count ? el("traceData").value : "delta", count > 0);
+      count++;
+      if (stopping) break;
+      status.textContent = `Continuous: ${count} completed. Waiting for the next sweep.`;
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve, delay);
+        endPause = () => { clearTimeout(timer); resolve(); };
+      });
+      endPause = null;
+    }
+    status.textContent = `Continuous sweep stopped. Sweeps completed: ${count}.`;
+  } finally {
+    window.removeEventListener("pagehide", stop);
+    button.disabled = true;
+    button.onclick = null;
+  }
+}
 el("form").onsubmit = async event => {
   event.preventDefault();
+  if (el("settings").disabled) return;
+  const capture = event.submitter === el("captureBaseline"), sweepToken = token;
+  const continuous = event.submitter === el("startContinuous");
   const request = {port:el("port").value, start:Math.round(+el("start").value*1e6),
     stop:Math.round(+el("stop").value*1e6), points:+el("points").value,
     safe:el("safe").checked, correct:el("correct").checked};
-  el("settings").disabled = true; el("status").textContent = "Acquiring sweep...";
+  el("settings").disabled = true;
   try {
-    const r = await fetch("/api/sweep",{method:"POST",headers:{"Content-Type":"application/json","X-VNA-Token":token},body:JSON.stringify(request)});
-    if (!r.headers.get("content-type")?.includes("application/json")) throw Error("Server unavailable or restarted. Refresh ports.");
-    const data = await r.json();
-    if (!r.ok) throw Error(data.error);
-    trace = data;
-    el("caption").textContent = `${data.source} | ${data.calibration} | ${data.rows.length} points`;
-    el("marker").max = data.rows.length-1; el("marker").value = Math.floor(data.rows.length/2);
-    el("marker").disabled = el("csv").disabled = false;
-    draw(); el("status").textContent = "Sweep complete.";
-  } catch(e) { el("status").textContent = `${e.message}${trace ? " Showing previous sweep." : ""}`; }
+    if (continuous) {
+      await runContinuous(request, sweepToken, 1000*Number(el("sweepPause").value));
+      return;
+    }
+    el("status").textContent = capture ? "Capturing baseline..." : "Acquiring sweep...";
+    const data = await acquireSweep(request, sweepToken);
+    if (capture) {
+      baseline = data;
+      updateComparison("baseline");
+      el("status").textContent = "Baseline captured. Run a sweep with the same setup to compare.";
+    } else {
+      current = data;
+      recordSweep(current);
+      updateComparison("delta");
+      el("status").textContent = delta ? "Sweep complete. Showing current minus baseline." : "Sweep complete.";
+    }
+  } catch(e) {
+    el("status").textContent = `${continuous ? "Continuous sweep stopped: " : ""}${e.message}${trace ? " Showing previous trace." : ""}`;
+  }
   finally { el("settings").disabled = false; }
 };
-function draw() {
-  if (!trace) return;
-  const rows = trace.rows, db = el("view").value === "db";
-  const value = (re,im) => db ? 20*Math.log10(Math.max(1e-12,Math.hypot(re,im))) : Math.atan2(im,re)*180/Math.PI;
-  const a = rows.map(r=>value(r[1],r[2])), b = rows.map(r=>value(r[3],r[4]));
-  const lo = db ? Math.min(-10,10*Math.floor(Math.min(...a,...b)/10)) : -180;
-  const hi = db ? Math.max(0,10*Math.ceil(Math.max(...a,...b)/10)) : 180;
-  const f0=rows[0][0], f1=rows[rows.length-1][0], x=f=>62+750*(f-f0)/(f1-f0), y=v=>262-236*(v-lo)/(hi-lo);
-  const svg=el("plot"); svg.replaceChildren();
-  function add(tag,attrs,text) {
-    const node=document.createElementNS("http://www.w3.org/2000/svg",tag);
-    for (const [k,v] of Object.entries(attrs)) node.setAttribute(k,v);
-    if (text !== undefined) node.textContent=text;
-    svg.append(node);
+function comparisonIssue(sweep, reference) {
+  if (sweep.sweepToken !== reference.sweepToken) return "Recapture the baseline after restarting the server.";
+  if (sweep.source !== reference.source) return "Use the same sweep source.";
+  if (sweep.calibration !== reference.calibration) return "Use the same calibration setting.";
+  if (sweep.rows.length !== reference.rows.length ||
+      sweep.rows.some((row,i)=>row[0] !== reference.rows[i][0])) return "Use the same frequency grid.";
+  return "";
+}
+function recordSweep(sweep) {
+  const last = sweepHistory.at(-1);
+  if (last && comparisonIssue(sweep,last.sweep)) sweepHistory.length = 0;
+  const number = sweepHistory.length ? last.number+1 : 1;
+  sweepHistory.push({sweep,number});
+  if (sweepHistory.length > waterfallLimit) sweepHistory.shift();
+}
+function subtractRows(sweep, reference) {
+  return sweep.rows.map((row,i)=>row.map((v,j)=>j === 0 ? v : v-reference.rows[i][j]));
+}
+function updateComparison(preferred, keepMarker = false) {
+  const issue = current && baseline ? comparisonIssue(current,baseline) : "";
+  delta = current && baseline && !issue ? {
+    ...current,
+    rows:subtractRows(current,baseline)
+  } : null;
+  const selector = el("traceData");
+  const previous = selector.value;
+  selector.querySelector('[value="baseline"]').disabled = !baseline;
+  selector.querySelector('[value="delta"]').disabled = !delta;
+  selector.value = preferred === "delta" && !delta ? "current" : preferred;
+  el("clearBaseline").disabled = !baseline;
+  el("baselineInfo").textContent = baseline ?
+    `Baseline: ${baseline.source} | ${baseline.calibration} | ${baseline.rows.length} points. ` +
+    (issue ? `Cannot subtract: ${issue}` : "Keep the cables and fixture unchanged between sweeps.") :
+    "No baseline captured. Baselines stay in this tab until it reloads.";
+  selectTrace(keepMarker && previous === selector.value);
+}
+function selectTrace(keepMarker = false) {
+  const selector = el("traceData");
+  trace = {current,baseline,delta}[selector.value];
+  const label = selector.selectedOptions[0].textContent;
+  el("caption").textContent = trace ?
+    `${label} | ${trace.source} | ${trace.calibration} | ${trace.rows.length} points` : "No current measurement yet.";
+  el("csv").disabled = !trace;
+  updateView(keepMarker);
+}
+el("traceData").onchange = () => selectTrace();
+el("clearBaseline").onclick = () => {
+  baseline = null;
+  updateComparison("current");
+  el("status").textContent = "Baseline cleared.";
+};
+function reflection(rows, limit, sampleCount = 1025) {
+  const count = rows.length, start = rows[0][0], span = rows[count-1][0]-start;
+  const step = span/(count-1);
+  if (count < 4 || !(step > 0) || rows.some((r,i)=>Math.abs(r[0]-start-i*step)>Math.min(1,step/20))) return null;
+  const lowpass = start <= step/20;
+  // Near DC use a Hermitian spectrum for signed echoes; otherwise plot the bandpass envelope.
+  const bins = rows.map((r,i)=>{
+    const w = lowpass ? (1+Math.cos(Math.PI*i/(count-1)))/2 : Math.sin(Math.PI*i/(count-1))**2;
+    const gain = lowpass && i !== 0 ? 2*w : w;
+    return [gain*r[1], lowpass && i === 0 ? 0 : gain*r[2], gain];
+  });
+  const norm = bins.reduce((sum,b)=>sum+b[2],0);
+  const maxDelay = 5e8/step;
+  const end = limit > 0 ? Math.min(limit,maxDelay) : maxDelay;
+  const samples = Array.from({length:sampleCount}, (_,j)=>{
+    const delay = end*j/(sampleCount-1), angle = 2*Math.PI*step*delay*1e-9;
+    let re=0, im=0;
+    bins.forEach(([a,b],i)=>{
+      const c=Math.cos(i*angle), s=Math.sin(i*angle);
+      re += a*c-b*s;
+      if (!lowpass) im += a*s+b*c;
+    });
+    return [delay,(lowpass ? re : Math.hypot(re,im))/norm];
+  });
+  return {samples,lowpass,resolution:1e9/span,maxDelay};
+}
+function updateView(keepMarker = false) {
+  const isTdr = el("view").value === "tdr";
+  const waterfall = el("view").value === "waterfall";
+  el("tdrSettings").hidden = !isTdr && !waterfall;
+  el("vfControl").hidden = el("peak").hidden = !isTdr;
+  el("colorControl").hidden = el("clearWaterfall").hidden = !waterfall;
+  el("markerControl").hidden = waterfall;
+  el("csv").textContent = waterfall && el("traceData").value !== "baseline" ? "Export latest trace CSV" : "Export complex CSV";
+  el("markerLabel").textContent = isTdr ? "Delay marker" : "Frequency marker";
+  tdr = isTdr && trace ? reflection(trace.rows,+el("delayLimit").value) : null;
+  const count = waterfall ? 0 : isTdr ? tdr?.samples.length : trace?.rows.length;
+  const marker = el("marker"), position = +marker.value;
+  marker.max = count ? count-1 : 0;
+  marker.value = keepMarker && count ? Math.min(position,count-1) : isTdr ? 0 : Math.floor((count || 0)/2);
+  marker.disabled = !count;
+  el("peak").disabled = !tdr;
+  el("tdrNote").textContent = tdr ?
+    `${tdr.lowpass ? "Signed impulse response (near-DC approximation)" : "Bandpass envelope (no polarity)"}. ` +
+    `Bandwidth time scale ~${tdr.resolution.toPrecision(3)} ns; window capped at ${tdr.maxDelay.toPrecision(4)} ns. ` +
+    "Delay starts at the measurement reference plane; distance assumes one velocity factor." :
+    (trace ? "TDR requires at least four evenly spaced frequency points." : "Run a sweep to see its time-domain reflection.");
+  draw();
+}
+function plotElement(parent,tag,attrs,text) {
+  const node=document.createElementNS("http://www.w3.org/2000/svg",tag);
+  for (const [k,v] of Object.entries(attrs)) node.setAttribute(k,v);
+  if (text !== undefined) node.textContent=text;
+  parent.append(node);
+  return node;
+}
+function drawWaterfall(svg, add) {
+  const selection = el("traceData").value, note = el("tdrNote");
+  svg.setAttribute("aria-label", "S11 TDR waterfall: sweep number versus round-trip delay in nanoseconds");
+  el("clearWaterfall").disabled = !sweepHistory.length;
+  if (selection === "baseline") {
+    note.textContent = "The baseline is a single sweep. Select Current sweep or Current - baseline to see the history.";
+    return;
   }
+  if (!sweepHistory.length) {
+    note.textContent = "Run a sweep or start continuous sweeping to build the waterfall.";
+    return;
+  }
+  const limit = +el("delayLimit").value;
+  const reference = selection === "delta" ? baseline : null;
+  const transforms = sweepHistory.slice().reverse().map(entry=>{
+    if (entry.cache?.limit !== limit || entry.cache.reference !== reference) {
+      const rows = reference ? subtractRows(entry.sweep,reference) : entry.sweep.rows;
+      entry.cache = {limit,reference,result:reflection(rows,limit,513)};
+    }
+    return entry.cache.result;
+  });
+  if (!transforms[0]) {
+    note.textContent = "TDR requires at least four evenly spaced frequency points.";
+    return;
+  }
+  const {samples,lowpass,resolution} = transforms[0];
+  const scaleInput = +el("colorScale").value;
+  const fixed = Number.isFinite(scaleInput) && scaleInput > 0;
+  const scale = fixed ? scaleInput : Math.max(1e-12,...transforms.map(t=>Math.max(...t.samples.map(([,v])=>Math.abs(v)))));
+  note.textContent = `${transforms.length} of ${waterfallLimit} sweeps, newest at top. ` +
+    `${lowpass ? "Signed response (blue negative, orange positive)." : "Bandpass envelope (no polarity)."} ` +
+    `Time scale from bandwidth: ~${resolution.toPrecision(3)} ns. ${fixed ? "Fixed color scale." : "Auto color scale."}`;
+
+  const canvas = document.createElement("canvas"), width = canvas.width = samples.length, height = canvas.height = transforms.length;
+  const ctx = canvas.getContext("2d"), image = ctx.createImageData(width,height);
+  const zero = [17,27,35], negative = [124,222,255], positive = [255,179,107];
+  transforms.forEach(({samples},row)=>samples.forEach(([,v],col)=>{
+    const color = v < 0 ? negative : positive, strength = Math.min(1,Math.abs(v)/scale);
+    const offset = (row*width+col)*4;
+    zero.forEach((base,i)=>{ image.data[offset+i] = base+(color[i]-base)*strength; });
+    image.data[offset+3] = 255;
+  }));
+  ctx.putImageData(image,0,0);
+  const left=110, top=26, w=618, h=236, end=samples.at(-1)[0], ink="#bdced7";
+  add("image",{x:left,y:top,width:w,height:h,preserveAspectRatio:"none",style:"image-rendering:pixelated",href:canvas.toDataURL()});
+  for(let i=0;i<=4;i++) {
+    add("text",{x:left+w*i/4,y:286,fill:ink,"text-anchor":"middle"},Number((end*i/4).toPrecision(4)));
+  }
+  const newest = sweepHistory.at(-1).number;
+  for (const i of new Set(Array.from({length:5},(_,j)=>Math.round(j*(height-1)/4)))) {
+    add("text",{x:left-8,y:top+h*(i+.5)/height+5,fill:ink,"text-anchor":"end"},newest-i);
+  }
+  add("text",{x:left+w/2,y:310,fill:ink,"text-anchor":"middle"},"Round-trip delay (ns)");
+  add("text",{x:20,y:144,fill:ink,"text-anchor":"middle",transform:"rotate(-90 20 144)"},"Sweep number");
+  const gradient = add("linearGradient",{id:"waterfallColors",x1:"0%",y1:"0%",x2:"0%",y2:"100%"});
+  const colors = lowpass ? [positive,zero,negative] : [positive,zero];
+  colors.forEach((color,i)=>plotElement(gradient,"stop",{offset:`${100*i/(colors.length-1)}%`,"stop-color":`rgb(${color.join(",")})`}));
+  add("rect",{x:748,y:top,width:15,height:h,fill:"url(#waterfallColors)"});
+  add("text",{x:748,y:18,fill:ink},"Unitless");
+  const ticks = lowpass ? [scale,0,-scale] : [scale,0];
+  ticks.forEach((v,i)=>add("text",{x:769,y:top+h*i/(ticks.length-1)+5,fill:ink},v === 0 ? "0" : v.toPrecision(2)));
+}
+function draw() {
+  const isTdr = el("view").value === "tdr", db = el("view").value === "db";
+  const svg=el("plot"); svg.replaceChildren();
+  const add = (tag,attrs,text) => plotElement(svg,tag,attrs,text);
+  el("reading").textContent = "";
+  if (el("view").value === "waterfall") {
+    drawWaterfall(svg,add);
+    return;
+  }
+  if (!trace || (isTdr && !tdr)) return;
+  const rows = isTdr ? tdr.samples : trace.rows;
+  const value = (re,im) => db ? 20*Math.log10(Math.max(1e-12,Math.hypot(re,im))) : Math.atan2(im,re)*180/Math.PI;
+  const a = rows.map(r=>isTdr ? r[1] : value(r[1],r[2])), b = isTdr ? [] : rows.map(r=>value(r[3],r[4]));
+  const amplitude = isTdr ? Math.max(1e-6,...a.map(Math.abs))*1.05 : 0;
+  const lo = isTdr ? (tdr.lowpass ? -amplitude : 0) : db ? Math.min(-10,10*Math.floor(Math.min(...a,...b)/10)) : -180;
+  const hi = isTdr ? amplitude : db ? Math.max(0,10*Math.ceil(Math.max(...a,...b)/10)) : 180;
+  const f0=rows[0][0], f1=rows[rows.length-1][0], x=f=>110+702*(f-f0)/(f1-f0), y=v=>262-236*(v-lo)/(hi-lo);
+  const xLabel = isTdr ? "Round-trip delay (ns)" : "Frequency (MHz)";
+  const yLabel = isTdr ? "Normalized response (unitless)" : db ? "Magnitude (dB)" : "Phase (degrees)";
+  svg.setAttribute("aria-label", `${yLabel} versus ${xLabel}`);
   for(let i=0;i<=4;i++) {
     const v=lo+(hi-lo)*i/4, f=f0+(f1-f0)*i/4;
-    add("line",{x1:62,x2:812,y1:y(v),y2:y(v),stroke:"#344957"});
-    add("text",{x:54,y:y(v)+4,fill:"#bdced7","text-anchor":"end"},v.toFixed(1));
-    add("text",{x:x(f),y:286,fill:"#bdced7","text-anchor":"middle"},(f/1e6).toFixed(2));
+    add("line",{x1:110,x2:812,y1:y(v),y2:y(v),stroke:"#344957"});
+    add("text",{x:102,y:y(v)+4,fill:"#bdced7","text-anchor":"end"},isTdr ? v.toPrecision(2) : v.toFixed(1));
+    add("text",{x:x(f),y:286,fill:"#bdced7","text-anchor":"middle"},isTdr ? Number(f.toPrecision(4)) : (f/1e6).toFixed(2));
   }
-  add("text",{x:420,y:310,fill:"#bdced7","text-anchor":"middle"},"Frequency (MHz)");
-  for (const [values,color] of [[a,"#7cdeff"],[b,"#ffb36b"]])
+  add("text",{x:461,y:310,fill:"#bdced7","text-anchor":"middle"},xLabel);
+  add("text",{x:20,y:144,fill:"#bdced7","text-anchor":"middle",transform:"rotate(-90 20 144)"},yLabel);
+  for (const [values,color] of (isTdr ? [[a,"#7cdeff"]] : [[a,"#7cdeff"],[b,"#ffb36b"]]))
     add("polyline",{points:values.map((v,i)=>`${x(rows[i][0])},${y(v)}`).join(" "),stroke:color,fill:"none","stroke-width":2});
   const i=+el("marker").value, pos=x(rows[i][0]), unit=db?"dB":"deg";
   add("line",{x1:pos,x2:pos,y1:20,y2:262,stroke:"white","stroke-dasharray":"3 4"});
-  el("reading").textContent=`${rows[i][0]/1e6} MHz | S11: ${a[i].toFixed(2)} ${unit} | S21: ${b[i].toFixed(2)} ${unit}`;
+  if (isTdr) {
+    const delay = rows[i][0], vf = +el("vf").value;
+    const distance = vf > 0 && vf <= 1 ? ` | ${(delay*0.299792458*vf/2).toPrecision(4)} m one-way` : "";
+    el("reading").textContent = `${Number(delay.toPrecision(5))} ns | Response: ${a[i].toPrecision(4)}${distance}`;
+  } else {
+    el("reading").textContent=`${rows[i][0]/1e6} MHz | S11: ${a[i].toFixed(2)} ${unit} | S21: ${b[i].toFixed(2)} ${unit}`;
+  }
 }
-el("view").onchange = draw; el("marker").oninput = draw;
+el("view").onchange = el("delayLimit").onchange = () => updateView();
+el("marker").oninput = el("vf").oninput = draw;
+el("colorScale").onchange = draw;
+el("clearWaterfall").onclick = () => {
+  sweepHistory.length = 0;
+  draw();
+};
+el("peak").onclick = () => {
+  const rows = tdr.samples;
+  el("marker").value = rows.reduce((best,row,i)=>Math.abs(row[1])>Math.abs(rows[best][1]) ? i : best,0);
+  draw();
+};
 el("csv").onclick = () => {
-  const csv = ["freq_hz,s11_re,s11_im,s21_re,s21_im",...trace.rows.map(r=>r.join(","))].join("\r\n");
+  const selection = el("traceData").value, prefix = selection === "delta" ? "delta_" : "";
+  const header = ["freq_hz", ...["s11_re","s11_im","s21_re","s21_im"].map(name=>prefix+name)].join(",");
+  const csv = [header,...trace.rows.map(r=>r.join(","))].join("\r\n");
   const url=URL.createObjectURL(new Blob([csv],{type:"text/csv"})), link=document.createElement("a");
-  link.href=url; link.download=`nanovna-${trace.source}-${trace.calibration.startsWith("Host")?"s11-sol":"no-host-cal"}-${Date.now()}.csv`;
+  const suffix = selection === "current" ? "" : `-${selection}`;
+  link.href=url; link.download=`nanovna-${trace.source}${suffix}-${trace.calibration.startsWith("Host")?"s11-sol":"no-host-cal"}-${Date.now()}.csv`;
   link.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
 refresh();

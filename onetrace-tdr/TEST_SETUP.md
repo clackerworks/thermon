@@ -33,7 +33,7 @@ Related Confluence pages:
   .\.venv\Scripts\python.exe -m serial.tools.list_ports -v
   ```
 
-## Cable connection (as reported)
+## Local web interface
 
 For the local browser interface, run this from the repo root, then open
 `http://127.0.0.1:8765`:
@@ -49,6 +49,41 @@ CH0 correction, start the server with `--cal "path\to\file.cal"` and select
 the correction in the UI. Use the same instrument settings, frequency grid,
 and reference plane as the calibration. It does not correct S21. Stop the
 server with Ctrl+C. Opening the page does not start a sweep.
+
+After a sweep, choose **TDR (S11 reflection)** to view round-trip delay from
+the measurement reference plane. Use **Mark strongest echo** or move the marker
+manually, and enter a velocity factor to estimate one-way distance. A direct
+CH0 calibration leaves any feedline delay in the trace. The windowed transform
+uses the measured bandwidth: near-DC sweeps show signed echoes, and higher
+start frequencies show the reflection envelope without polarity. The browser
+does not launch another sweep when switching views.
+
+To measure a change, click **Capture baseline** with the sample in its reference
+condition. Keep the fixture and feedlines in place, change only the condition
+under test, and click **Run single sweep**. The UI shows **Current - baseline**
+when the source, calibration setting, and frequency points match exactly. It
+subtracts complex S11 and S21 before plotting, so the TDR view shows the S11
+residual rather than a difference between two plotted magnitudes. Use **Trace
+data** to switch between the current sweep, the baseline, and the difference.
+CSV export follows that selection. The baseline stays in the tab until you
+replace it, clear it, or reload the page; export it before reloading if needed.
+
+For live updates, choose a **Pause between sweeps** and click **Start
+continuous sweep**. The first sweep starts immediately; each subsequent sweep
+waits for the previous one to finish, then pauses for the selected time. A
+matching baseline can be used throughout the run. **Stop continuous sweep**
+lets any sweep already in progress finish and leaves the last result on
+screen. CSV export saves the displayed trace, not a history of the run.
+
+Choose **TDR waterfall (S11)** to see up to 60 sweeps with round-trip delay on
+the horizontal axis and the newest sweep at the top. Select **Current -
+baseline** to compare every retained sweep with the active baseline. Color
+shows normalized response; enter a **Color full scale** to hold the scale
+constant between updates, or leave it blank for auto scaling. The waterfall
+starts a new history when the source, calibration, or frequency grid changes.
+It is kept only in the current tab and can be reset with **Clear waterfall**.
+
+## Cable connection (as reported)
 
 ```
 NanoVNA-H                         Heat-trace cable
