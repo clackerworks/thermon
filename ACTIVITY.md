@@ -27,3 +27,9 @@
 - Captured an open/short/50-ohm S11 calibration directly at CH0, with no feedline, and saved it as a host-side calibration. S21 was not calibrated.
 - Added TDR, baseline subtraction, and axis units to the local web UI. The displayed COM4 current-minus-baseline trace stayed within roughly +/-0.00013 of normalized response over 0-50 ns, without host correction. This is one comparison, not a repeatability limit or a temperature result.
 - Continue with conductor 1 to braid (CH1 disconnected). Conductor-to-conductor testing and localized heating are on hold for lack of parts and a heating fixture. See the [experiment follow-up](onetrace-tdr/TDR_EXPERIMENT.md#2026-12-15-browser-baseline-check).
+
+## 2026-12-15 12:03 CST (UTC-06:00) - HTSX cross-section and DC model
+
+- Recorded sample dimensions of 7.4 mm bus-to-bus center spacing and a 0.5 mm gap from conductor 1's copper surface to the inside of the braid. Verified 16 AWG (1.3 mm2) bus wires in the HTSX datasheet.
+- Measured bus-to-bus DC resistance of 152.1 ohms on the 26 in sample at a uniform 24 C, and 44.2 ohms on the 7.25 ft sample. The longer reading was 2.8% below the inverse-length prediction. These readings estimate DC shunt conductance, not RF characteristic impedance.
+- Published the revised cross-section and RLGC schematic on [OneTrace Concept 8: FDR](https://thermon.atlassian.net/wiki/spaces/~712020cf7fa701ce6241c890bc9d7d25775b77/pages/4991582223/OneTrace+Concept+8+FDR). See [measurement details and assumptions](onetrace-tdr/TDR_EXPERIMENT.md#2026-12-15-htsx-cross-section-and-dc-model).

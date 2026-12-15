@@ -120,3 +120,37 @@ directory.
   temperature changes. No localized temperature test has been performed.
 
 See [Test setup](TEST_SETUP.md#local-web-interface) for browser instructions.
+
+## 2026-12-15 HTSX cross-section and DC model
+
+[Thermon HTSX specification TEP0074, p. 1](https://content.thermon.com/pdf/us_pdf_files/TEP0074-HTSX-Spec.pdf#page=1)
+lists nickel-plated copper bus wires (16 AWG, 1.3 mm2 each), a semiconductive
+heating matrix, fluoropolymer dielectric insulation, nickel-plated copper
+braid, and a fluoropolymer overjacket. The datasheet does not specify the
+overall or layer dimensions. The sample measurements were **7.4 mm** between
+bus-wire centers and **0.5 mm** from conductor 1's copper surface to the inside
+of the braid. The second value is not a center-to-braid distance.
+
+| Length | Bus-to-bus DC resistance | Estimated DC `G'` | Temperature |
+|---|---:|---:|---|
+| 26 in (0.6604 m) | 152.1 ohms | 9.96 mS/m | 24 C, uniform |
+| 7.25 ft (2.2098 m) | 44.2 ohms | 10.24 mS/m | Not separately recorded |
+
+With uniform conductance, an open far end, and negligible series bus-wire
+resistance, `G'_DC = 1 / (R_bus * length)`. The 26 in reading gives
+`G' * dx = 99.6 uS` for a 1 cm cell (a 10.0 kohm shunt resistor). It predicts
+45.46 ohms at 7.25 ft for the same cable at the same temperature. The measured
+44.2 ohms is 1.26 ohms (2.8%) lower. Use the actual 44.2 ohms as the longer
+sample's DC baseline. The 26 in DC length is separate from the 26.5 in length
+recorded for the earlier TDR test.
+
+For the bus-to-bus mode, the characteristic impedance is
+`Z0(f) = sqrt((R' + j*2*pi*f*L') / (G' + j*2*pi*f*C'))`, where the primed
+parameters are per unit length. The PTC matrix contributes to `G'` between
+the bus wires. The current conductor 1-to-braid hookup probes a different
+mode and also depends on coupling to the braid and the state of conductor 2.
+The DC readings do not establish `G'` in the sweep band, an RF `Z0`, or a
+temperature response curve.
+
+The [published diagram](https://thermon.atlassian.net/wiki/spaces/~712020cf7fa701ce6241c890bc9d7d25775b77/pages/4991582223/OneTrace+Concept+8+FDR)
+shows the measured dimensions and bus-to-bus RLGC cell. It is not to scale.
