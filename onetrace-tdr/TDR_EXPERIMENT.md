@@ -97,3 +97,26 @@ repository. Capture basenames:
 
 Each basename has a `.csv` capture and a `.png` plot in the session files
 directory.
+
+## 2026-12-15 browser baseline check
+
+- **Current hookup:** CH0 center to conductor 1, CH0 shield to braid, CH1
+  disconnected. Keep the sample isolated from mains/controller and verified
+  de-energized. The parts for conductor 1 to conductor 2 are not available.
+- **Calibration:** Repeated open/short/50-ohm load directly on the NanoVNA
+  CH0 connector, with the feedline removed. Saved and reloaded
+  `nanovna_ch0_input_sol_20261215.cal` in the session files. It is an S11-only
+  host correction for the 101-point, 10 kHz-249.99 MHz grid. It does not remove
+  feedline delay when a lead is connected later and was not applied to the
+  trace below.
+- **Displayed comparison:** The browser showed one COM4 **Current - baseline**
+  TDR trace from a 101-point sweep, with about a 4 ns bandwidth time scale.
+  Visually, the signed normalized response was within roughly +/-0.00013
+  across the displayed 0-50 ns round-trip window. This is a plot readout, not
+  a repeatability bound or evidence of temperature sensitivity.
+- **Next check:** With no localized heating fixture, capture a baseline and
+  export several untouched repeat sweeps using the same fixture, frequency
+  grid, and calibration setting. Compare their TDR residuals before testing
+  temperature changes. No localized temperature test has been performed.
+
+See [Test setup](TEST_SETUP.md#local-web-interface) for browser instructions.

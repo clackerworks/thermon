@@ -21,3 +21,9 @@
 - This confirms a useful relative setup check, not the cable velocity factor; the delay includes the coax leads. No thermal/localization test was performed.
 - Detailed setup, measurements, caveats, and capture filenames are in `onetrace-tdr/TDR_EXPERIMENT.md`.
 - Follow-up: with the 8 in RG-149 VNA lead and 26.5 in sample length recorded, the rough heat-trace velocity-factor estimate is 0.47 (about 0.45-0.49), assuming 0.66-0.70 for the lead. This remains unconfirmed pending a direct lead-delay/reference-plane measurement.
+
+## 2026-12-15 09:20 CST (UTC-06:00) - NanoVNA baseline comparison
+
+- Captured an open/short/50-ohm S11 calibration directly at CH0, with no feedline, and saved it as a host-side calibration. S21 was not calibrated.
+- Added TDR, baseline subtraction, and axis units to the local web UI. The displayed COM4 current-minus-baseline trace stayed within roughly +/-0.00013 of normalized response over 0-50 ns, without host correction. This is one comparison, not a repeatability limit or a temperature result.
+- Continue with conductor 1 to braid (CH1 disconnected). Conductor-to-conductor testing and localized heating are on hold for lack of parts and a heating fixture. See the [experiment follow-up](onetrace-tdr/TDR_EXPERIMENT.md#2026-12-15-browser-baseline-check).
