@@ -1,7 +1,7 @@
 # OneTrace Concept 3: Pod — Next Steps (Set 1)
 
-Source: Confluence page "OneTrace Concept 3: Pod", Next Steps section.
-Captured: 2026-12-14 08:45 CST (UTC-06:00)
+Source: [OneTrace Concept 3: Pod — Next Steps](https://thermon.atlassian.net/wiki/spaces/~712020cf7fa701ce6241c890bc9d7d25775b77/pages/4991811592/OneTrace+Concept+3+Pod#Next-Steps).
+Updated: 2026-12-16
 
 The first set covers the steps from architecture through a first proof of concept.
 Steps 5–7 (update system requirements, update architecture drawing, design enclosure
@@ -10,7 +10,7 @@ for Gate 0) follow after the proof-of-concept results are available.
 | # | Step                          | Confluence status |
 |---|-------------------------------|-------------------|
 | 1 | Create architecture drawing   | Done              |
-| 2 | Search for applicable dev kits | Open             |
+| 2 | Search for applicable dev kits | Done             |
 | 3 | Purchase dev kits             | Open              |
 | 4 | Proof of concept (mock-up)    | Open              |
 
@@ -28,9 +28,10 @@ A draft draw.io architecture and a basic wiring diagram are on the page:
   3- or 4-wire Pt100/Pt1000 RTD on the pipe (SR-01).
 - Optional radio: BLE or sub-GHz.
 
-## 2. Search for applicable dev kits — open
+## 2. Search for applicable dev kits — done
 
-Candidates on the page (DigiKey pricing and availability as of 2026-12-11):
+The ST7580 AC-coupled setup was selected for the first proof of concept.
+Candidates on the page (Digi-Key pricing and availability as of 2026-12-11):
 
 | Setup | Parts for two nodes | Total (USD) | Availability |
 |-------|---------------------|-------------|--------------|
@@ -39,22 +40,23 @@ Candidates on the page (DigiKey pricing and availability as of 2026-12-11):
 | ST EVALKITST7580-1 | Full evaluation kit | TBD | Not stocked; 99-week lead time |
 | Microchip PL460 | PL460-EK (EV13L63A) + SAME70 Xplained Ultra (DM320113) | TBD | In stock |
 
-To close this step:
-
-- Select the setup to buy (current choice: ST7580 AC-coupled).
-- Price the PL460 option so the page’s ST7580 vs PL460 comparison can be made.
-- Identify an RTD front-end eval board (MAX31865 or ADS1220) and a Pt100/Pt1000 sensor, if
-  the proof of concept will measure temperature rather than only the PLC link.
+The PL460 cost comparison remains open. If the proof of concept expands from
+testing the PLC link to measuring temperature, select an RTD front-end evaluation
+board (MAX31865 or ADS1220) and a Pt100/Pt1000 sensor.
 
 ## 3. Purchase dev kits — open
 
-- Purchase request drafted in Outlook (not sent): 2 × X-NUCLEO-PLM01A1, 2 × NUCLEO-F401RE,
-  2 × STEVAL-XPLM01CPL, $133.48 before tax and shipping.
-- Waiting on approval from Tim.
+- The PO request was sent to Robin on 2026-12-14. Tim O’Connor approved the
+  Digi-Key ST7580 evaluation set on 2026-12-16: 2 × X-NUCLEO-PLM01A1,
+  2 × NUCLEO-F401RE, and 2 × STEVAL-XPLM01CPL, for $133.48 before tax and shipping.
+- Awaiting the PO number from Robin; no order confirmation yet. Once the number
+  is issued, add it to the [purchase form](purchase-requests/P.O.DigiKey_PLM01_OneTrace_Pod_devkits.xlsx),
+  place the Digi-Key order, and record the confirmation and expected delivery date.
 
 ## 4. Proof of concept (mock-up) — open
 
-Goal from the page log: bench-test the PLC link on target cable during heater switching.
+Once the kits arrive, bring up the two-node AC-coupled PLC link on a low-voltage
+bench setup before testing on representative heat-trace cable during heater switching.
 
 Questions the test should answer:
 
