@@ -44,6 +44,9 @@ The PL460 cost comparison remains open. If the proof of concept expands from
 testing the PLC link to measuring temperature, select an RTD front-end evaluation
 board (MAX31865 or ADS1220) and a Pt100/Pt1000 sensor.
 
+See [PLC part sourcing](PLC_PART_SOURCING.md) for the separate IC availability
+check, including the ST7580 lead time and alternatives from other manufacturers.
+
 ## 3. Purchase dev kits — open
 
 - The PO request was sent to Robin on 2026-12-14. Tim O’Connor approved the
