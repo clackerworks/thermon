@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111111">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>NanoVNA</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23111'/%3E%3Cpath d='M1 11 Q4 2 7 9 T15 5' stroke='%23ffe31f' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app" class="panel-open">
+  <header id="hdr">
+    <span id="conn" class="dot" title="connection"></span>
+    <span id="devname">NanoVNA</span>
+    <span id="bat" class="muted"></span>
+    <span id="tdBadge" class="badge" hidden>TD</span>
+    <span id="calBadge" class="badge" hidden>C</span>
+    <span class="spacer"></span>
+    <button id="btnRun" class="icon" title="Run / Pause sweep">⏸</button>
+    <button id="btnSingle" class="icon" title="Single sweep">1×</button>
+    <button id="btnView" class="icon wide" title="Chart view">AUTO</button>
+    <button id="btnPanel" class="icon" title="Show / hide panel">▾</button>
+  </header>
+
+  <main id="view">
+    <div id="charts">
+      <canvas id="rect"></canvas>
+      <canvas id="smith"></canvas>
+    </div>
+    <div id="readout"></div>
+    <div id="freqbar" title="Tap to edit sweep"></div>
+  </main>
+
+  <section id="panel">
+    <!-- SWEEP -->
+    <div class="pane" data-pane="sweep">
+      <div class="grid2">
+        <label>Start<input id="fStart" data-sw="start" inputmode="text" autocomplete="off"></label>
+        <label>Stop<input id="fStop" data-sw="stop" inputmode="text" autocomplete="off"></label>
+        <label>Center<input id="fCenter" data-sw="center" inputmode="text" autocomplete="off"></label>
+        <label>Span<input id="fSpan" data-sw="span" inputmode="text" autocomplete="off"></label>
+        <label>CW<input id="fCw" data-sw="cw" inputmode="text" autocomplete="off" placeholder="zero span"></label>
+        <label>Band<select id="preset"><option value="">preset…</option></select></label>
+      </div>
+      <div class="row">
+        <button data-act="zoomIn" title="Span ÷2">Span ÷2</button>
+        <button data-act="zoomOut" title="Span ×2">×2</button>
+        <button data-act="shiftL" title="Shift down ¼ span">◀</button>
+        <button data-act="shiftR" title="Shift up ¼ span">▶</button>
+        <button data-act="mkrCenter" title="Active marker → center">Mkr→Ctr</button>
+      </div>
+      <p class="hint">Enter values like <b>145.5M</b>, <b>10k</b>, <b>1.2G</b>. Range 10 kHz – 1.5 GHz, 101 points (fixed by firmware).</p>
+    </div>
+
+    <!-- TRACES -->
+    <div class="pane" data-pane="trace">
+      <div class="thead"><span></span><span>Format</span><span>Ch</span><span>Scale/div</span><span>Ref div</span></div>
+      <div id="traceRows"></div>
+      <div class="row"><button data-act="tracesOff">All traces off</button><button data-act="tracesDefault">Default set</button></div>
+      <p class="hint">Ch: S11 = CH0 reflection, S21 = CH1 transmission. Ref = grid line (0–8, from bottom) of the reference value. Smith/Polar scale = full-scale radius.</p>
+    </div>
+
+    <!-- MARKERS -->
+    <div class="pane" data-pane="marker">
+      <div id="markerRows"></div>
+      <div class="row">
+        <label class="inl">Search on<select id="searchTrace"></select></label>
+        <button data-act="peakMax">Max</button>
+        <button data-act="peakMin">Min</button>
+      </div>
+      <div class="row">
+        <button data-act="mkrCenter">→Center</button>
+        <button data-act="mkrStart">→Start</button>
+        <button data-act="mkrStop">→Stop</button>
+        <button data-act="markersOff">All off</button>
+      </div>
+      <p class="hint">Tap or drag on the chart to move the active marker.</p>
+    </div>
+
+    <!-- CALIBRATION -->
+    <div class="pane" data-pane="cal">
+      <div id="calChips" class="chips"></div>
+      <div class="calgrid">
+        <button data-cal="reset" class="warn">1 Reset</button>
+        <button data-cal="open">2 Open</button>
+        <button data-cal="short">3 Short</button>
+        <button data-cal="load">4 Load</button>
+        <button data-cal="isoln">5 Isoln</button>
+        <button data-cal="thru">6 Thru</button>
+        <button data-cal="done" class="accent">7 Done</button>
+      </div>
+      <p id="calHint" class="hint">Reset, then connect each standard to CH0 (Isoln: load on CH0 &amp; CH1, Thru: CH0→CH1) and press its button. Each step waits for a fresh sweep.</p>
+      <div class="row">
+        <span class="lbl">Correction</span>
+        <span class="seg" id="calApply"><button data-v="on">ON</button><button data-v="off">OFF</button></span>
+      </div>
+      <div class="row"><span class="lbl">Save</span><span class="seg slots" id="saveSlots"></span></div>
+      <div class="row"><span class="lbl">Recall</span><span class="seg slots" id="recallSlots"></span></div>
+      <div class="row"><span class="lbl">Interp</span><span class="seg slots" id="interpSlots"></span></div>
+      <p class="hint">Slot 0 loads at power-on. Save right after <b>Done</b>: changing the sweep re-interpolates from the last saved slot.</p>
+    </div>
+
+    <!-- TDR / DISPLAY -->
+    <div class="pane" data-pane="tdr">
+      <div class="row"><span class="lbl">Transform</span><span class="seg" id="tdOn"><button data-v="off">Freq</button><button data-v="on">Time</button></span></div>
+      <div class="row"><span class="lbl">Mode</span><span class="seg" id="tdFunc"><button data-v="impulse">LP Impulse</button><button data-v="step">LP Step</button><button data-v="bandpass">Bandpass</button></span></div>
+      <div class="row"><span class="lbl">Window</span><span class="seg" id="tdWin"><button data-v="minimum">Min</button><button data-v="normal">Normal</button><button data-v="maximum">Max</button></span></div>
+      <div class="row"><span class="lbl">Vel. factor</span><input id="vf" class="num" inputmode="decimal"> %<span class="muted small">(distance readout)</span></div>
+      <div class="row"><span class="lbl">E-delay</span><input id="edelay" class="num" inputmode="text"><span class="muted small">ps</span>
+        <button data-ed="-100">-100</button><button data-ed="-10">-10</button><button data-ed="10">+10</button><button data-ed="100">+100</button><button data-ed="0">0</button></div>
+      <div class="row muted small" id="edLen"></div>
+      <div class="row"><span class="lbl">Chart</span><span class="seg" id="viewSeg"><button data-v="auto">Auto</button><button data-v="rect">Rect</button><button data-v="smith">Smith</button><button data-v="split">Split</button></span></div>
+      <p class="hint">Transform mode isn't reported by the firmware; buttons show the last state set here. Lowpass modes need start ≈ 0 with even steps (e.g. 50 kHz–…).</p>
+    </div>
+
+    <!-- SYSTEM -->
+    <div class="pane" data-pane="sys">
+      <div class="row small" id="sysInfo"></div>
+      <div class="row"><span class="lbl">Port</span><select id="portSel"></select><button data-act="reconnect">Connect</button></div>
+      <div class="row"><span class="lbl">Drive</span><span class="seg" id="powerSeg"><button data-v="-1">Auto</button><button data-v="0">2mA</button><button data-v="1">4mA</button><button data-v="2">6mA</button><button data-v="3">8mA</button></span></div>
+      <div class="row"><span class="lbl">CW out</span><input id="cwOut" inputmode="text" placeholder="e.g. 10M"><button data-act="cwOut">Output</button><button data-act="resume">Sweep</button></div>
+      <div class="row"><span class="lbl">Harm. thr</span><input id="threshold" inputmode="text"><button data-act="threshold">Set</button></div>
+      <div class="row"><span class="lbl">Vbat ofs</span><input id="vbatOfs" class="num" inputmode="numeric"><span class="muted small">mV</span><button data-act="vbatOfs">Set</button></div>
+      <div class="row"><span class="lbl">Export</span><button data-act="s1p">S1P</button><button data-act="s2p">S2P</button><button data-act="csv">CSV</button><button data-act="png">PNG</button></div>
+      <div class="row"><span class="lbl">Device</span><button data-act="saveconfig">Save cfg</button><button data-act="touchcal">Touch cal</button><button data-act="reset" class="warn">Reset</button><button data-act="dfu" class="warn">DFU</button><button data-act="clearconfig" class="danger">Clear cfg</button></div>
+      <details>
+        <summary>Advanced (diagnostics)</summary>
+        <div class="row"><span class="lbl">IF offset</span><input id="ifOffset" class="num" inputmode="numeric" placeholder="5000"><span class="muted small">Hz</span><button data-act="offset">Set</button></div>
+        <div class="row"><span class="lbl">Sample</span><span class="seg" id="sampleSeg"><button data-v="gamma">Gamma</button><button data-v="ampl">Ampl</button><button data-v="ref">Ref</button></span></div>
+        <div class="row"><span class="lbl">Codec port</span><span class="seg" id="portSeg"><button data-v="0">0 TX</button><button data-v="1">1 RX</button></span></div>
+        <div class="row"><span class="lbl">Gain</span><input id="gainL" class="num" placeholder="L 0-95"><input id="gainR" class="num" placeholder="R 0-95"><button data-act="gain">Set</button></div>
+        <div class="row"><button data-act="stat">Stat</button><button data-act="threads">Threads</button><button data-act="info">Info</button></div>
+        <p class="hint">Sample = gamma for normal measurement. Gain/port are overridden by the next sweep.</p>
+      </details>
+    </div>
+
+    <!-- LCD MIRROR -->
+    <div class="pane" data-pane="lcd">
+      <canvas id="lcd" width="320" height="240"></canvas>
+      <div class="row"><button data-act="capture">Capture</button><label class="inl"><input type="checkbox" id="lcdAuto"> auto</label><button data-act="lcdPng">Save PNG</button><span class="muted small" id="lcdMs"></span></div>
+    </div>
+
+    <!-- CONSOLE -->
+    <div class="pane" data-pane="term">
+      <pre id="termOut"></pre>
+      <form id="termForm" class="row"><input id="termIn" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="help, sweep, trace, marker…"><button>Send</button></form>
+    </div>
+  </section>
+
+  <nav id="tabs">
+    <button data-tab="sweep">SWP</button>
+    <button data-tab="trace">TRC</button>
+    <button data-tab="marker">MKR</button>
+    <button data-tab="cal">CAL</button>
+    <button data-tab="tdr">TDR</button>
+    <button data-tab="sys">SYS</button>
+    <button data-tab="lcd">LCD</button>
+    <button data-tab="term">&gt;_</button>
+  </nav>
+</div>
+<div id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
