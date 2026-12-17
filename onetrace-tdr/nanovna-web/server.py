@@ -2,8 +2,8 @@
 """NanoVNA Web Control - compact browser UI for NanoVNA / NanoVNA-H (0.4.x USB shell).
 
 Usage:
-    python server.py                      # auto-detect the NanoVNA, serve on http://127.0.0.1:8080
-    python server.py --port COM4 --http-port 8080 --host 0.0.0.0 --open
+    python server.py                      # auto-detect the NanoVNA, serve on http://127.0.0.1:8765
+    python server.py --port COM4 --http-port 8765 --host 0.0.0.0 --open
 """
 from __future__ import annotations
 
@@ -495,7 +495,7 @@ def main():
     ap = argparse.ArgumentParser(description="NanoVNA web control")
     ap.add_argument("--port", help="serial port (default: auto-detect NanoVNA 0483:5740)")
     ap.add_argument("--host", default="127.0.0.1", help="bind address (0.0.0.0 = reachable from LAN)")
-    ap.add_argument("--http-port", type=int, default=8080)
+    ap.add_argument("--http-port", type=int, default=8765)
     ap.add_argument("--open", action="store_true", help="open the UI in the default browser")
     args = ap.parse_args()
 

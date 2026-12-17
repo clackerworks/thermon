@@ -7,7 +7,7 @@ designed for small screens (phones, 3.5"–7" displays, 480×320 and up) in port
 
 ```powershell
 pip install -r requirements.txt     # pyserial
-python server.py --open             # auto-detects the NanoVNA (USB 0483:5740), serves http://127.0.0.1:8080
+python server.py --open             # auto-detects the NanoVNA (USB 0483:5740), serves http://127.0.0.1:8765
 ```
 
 Or double-click `start.bat`.
@@ -15,8 +15,8 @@ Or double-click `start.bat`.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--port COM4` | auto-detect | Serial port of the NanoVNA |
-| `--http-port 8080` | 8080 | Web server port |
-| `--host 0.0.0.0` | 127.0.0.1 | Bind address. Use `0.0.0.0` to open the UI from a phone/tablet on your LAN (`http://<pc-ip>:8080`). There is **no authentication**: anyone who can reach the port can control the VNA. |
+| `--http-port 8765` | 8765 | Web server port |
+| `--host 0.0.0.0` | 127.0.0.1 | Bind address. Use `0.0.0.0` to open the UI from a phone/tablet on your LAN (`http://<pc-ip>:8765`). There is **no authentication**: anyone who can reach the port can control the VNA. |
 | `--open` | off | Open the UI in the default browser |
 
 Only one program can own the serial port: close NanoVNA-Saver etc. while the server runs.
