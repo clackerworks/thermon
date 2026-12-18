@@ -43,6 +43,7 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 #charts.m-rect #smith, #charts.m-smith #rect { display: none; }
 #charts.m-split.h { grid-template: 100% / minmax(0, 1.5fr) minmax(0, 1fr); }
 #charts.m-split.v { grid-template: minmax(0, 1.4fr) minmax(0, 1fr) / 100%; }
+#charts.m-tdr #rect, #charts.m-tdr #smith, #charts:not(.m-tdr) #tdr { display: none; }
 
 #readout { font: 11.5px/1.35 ui-monospace, "Cascadia Mono", Consolas, monospace; background: var(--bg2);
   border-top: 1px solid var(--line); padding: 2px 5px; max-height: 32%; overflow: auto; }
@@ -53,6 +54,9 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 #readout .v0, #readout .v { white-space: nowrap; }
 #readout .v { margin-left: 9px; display: inline-block; }
 #readout .det { color: #cfd3da; padding-left: 22px; }
+#readout .pl { font-weight: 700; margin-right: 8px; }
+#readout .pk { display: inline-block; margin-right: 12px; white-space: nowrap; cursor: pointer; }
+#readout .pk b { font-weight: 600; }
 #freqbar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; font: 11px ui-monospace, Consolas, monospace;
   color: var(--muted); background: var(--bg2); border-top: 1px solid var(--line); padding: 3px 6px; cursor: pointer; white-space: nowrap; overflow: hidden; }
 #freqbar b { color: var(--fg); font-weight: 500; }
@@ -81,6 +85,15 @@ label.inl input[type=checkbox] { height: 16px; width: 16px; }
 .grid2 input, .grid2 select { width: 100%; }
 details { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 4px; }
 summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.sub { font-size: 12px; font-weight: 600; margin: 8px 0 4px; padding-bottom: 2px; border-bottom: 1px solid var(--line); }
+.sub:first-child { margin-top: 0; }
+
+/* host TDR stored traces */
+.rrow { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto 30px; gap: 4px; align-items: center; margin: 3px 0; }
+.rrow .rtog { padding: 0; font-size: 15px; }
+.rrow .rtog.off { opacity: .3; }
+.rrow .rlab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.rrow .rlab small { color: var(--muted); margin-left: 6px; }
 
 /* trace rows */
 .thead, .trow { display: grid; grid-template-columns: 58px minmax(70px, 1fr) 58px 66px 48px; gap: 4px; align-items: center; }

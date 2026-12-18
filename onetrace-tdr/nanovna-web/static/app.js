@@ -170,7 +170,7 @@ function nap(ms) {
     wakeFn = done;
   });
 }
-const needS21 = () => S.pollN === 0 || S.traces.some(t => t.enabled && t.ch === 1);
+const needS21 = () => S.view !== 'tdr' && (S.pollN === 0 || S.traces.some(t => t.enabled && t.ch === 1));
 
 async function pollLoop() {
   for (;;) {
@@ -193,7 +193,7 @@ async function pollLoop() {
   }
 }
 
-function applyPoll(d, seq0) {
+function applyPoll(d, seq0, single = false) {
   S.connected = true; S.connErr = '';
   S.ident = d.ident; S.port = d.port; S.sweep = d.sweep;
   applyCaps();
@@ -204,10 +204,17 @@ function applyPoll(d, seq0) {
     d.traces.forEach((t, i) => { if (t.enabled) S.traces[i] = t; else S.traces[i].enabled = false; });
     if (d.markers && !S.drag) d.markers.forEach((m, i) => { if (m.enabled) S.markers[i] = m; else S.markers[i].enabled = false; });
     S.edelay = d.edelay;
+    // A single scan returns fresh S11 but leaves the instrument paused.
+    updateTdrSweeps(single || S.shadow.running);
   }
   if (!S.markers[S.active].enabled) {
     const k = S.markers.findIndex(m => m.enabled);
     if (k >= 0) S.active = k;
+  }
+  if (S.shadow.transform != null) TDR.autoOff = false;
+  if (S.view === 'tdr' && S.shadow.transform == null && !TDR.autoOff) {   // e.g. page or server restarted in TDR view
+    TDR.autoOff = true;
+    send('transform off', { okMsg: 'device transform set to Freq for host TDR' });
   }
   renderAll();
 }
@@ -511,6 +518,7 @@ function renderCharts() {
   S.series = S.traces.map(t => (t.enabled ? traceSeries(t) : null));
   layoutCharts();
   const v = effectiveView();
+  if (v === 'tdr') return drawTdr();
   if (v !== 'smith') drawRect();
   if (v !== 'rect') drawSmith();
 }
@@ -560,8 +568,360 @@ function bindChart(cv, idxFn) {
   cv.addEventListener('pointercancel', end);
 }
 
+/* ------------------------------------------------------------- host TDR */
+const TDR_COLORS = ['#b0b4bb', '#00bfe7', '#ffa726', '#9ccc65', '#e7079f', '#ff7043', '#64b5f6', '#ce93d8'];
+const lsNum = (k, d) => { const v = parseFloat(localStorage.getItem(k)); return Number.isFinite(v) ? v : d; };
+const TDR = {
+  avg: lsNum('tdrAvg', 3), range: lsNum('tdrRange', 60), floor: lsNum('tdrFloor', -50), thr: lsNum('tdrThr', -40),
+  live: localStorage.getItem('tdrLive') !== '0', refs: loadRefs(), prevView: 'auto', autoOff: false,
+  buf: [], freqs: [], key: '', ver: 0, liveKey: '', liveRes: null, cursor: null, drag: false, geom: null,
+  base: localStorage.getItem('tdrBase') || '', diffKey: '', diffRes: null,
+};
+const tdrCv = $('#tdr');
+const dbOf = v => 20 * Math.log10(Math.max(v, 1e-12));
+const tdrDist = t => si(t * 1e-9 * C0 / 2 * S.vf / 100, 'm', 3);
+const tdrAmp = (v, sig) => `${sig == null ? '' : sig < 0 ? '−' : '+'}${v.toFixed(3)} ${dbOf(v).toFixed(1).replace('-', '−')} dB`;
+const tdrColor = ref => TDR_COLORS[ref.color % TDR_COLORS.length];
+
+function loadRefs() {
+  try {
+    const a = JSON.parse(localStorage.getItem('tdrRefs') || '[]');
+    if (!Array.isArray(a)) return [];
+    return a.filter(r => r && typeof r.label === 'string' && Array.isArray(r.freqs) && Array.isArray(r.s11) && r.freqs.length === r.s11.length)
+      .map((r, i) => {
+        const note = String(r.note || '');
+        // Traces stored before cal/E-delay were recorded keep the calibration state in their note.
+        const cal = typeof r.cal === 'boolean' ? r.cal : /\bcal on\b/.test(note) ? true : /\bno cal\b/.test(note) ? false : null;
+        return {
+          label: r.label, freqs: r.freqs, s11: r.s11, note, show: r.show !== false, color: Number.isInteger(r.color) ? r.color : i,
+          id: typeof r.id === 'string' && r.id ? r.id : newRefId(), cal, edelay: Number.isFinite(r.edelay) ? r.edelay : null,
+        };
+      });
+  } catch { return []; }
+}
+function newRefId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+function saveRefs() {
+  try {
+    localStorage.setItem('tdrRefs', JSON.stringify(TDR.refs.map(({ label, freqs, s11, note, show, color, id, cal, edelay }) =>
+      ({ label, freqs, s11, note, show, color, id, cal, edelay }))));
+  } catch (e) { toast(`stored traces not saved: ${e.message}`, 'err'); }
+}
+function tdrSetupKey() {
+  return [S.port, S.freqs, S.cal, S.edelay, S.shadow.transform].join('|');
+}
+function updateTdrSweeps(fresh) {
+  const key = tdrSetupKey();
+  if (key !== TDR.key) { TDR.key = key; TDR.buf = []; }
+  if (!fresh || S.shadow.transform !== 'off') return;
+  if (S.freqs.length < 2 || !S.s11 || S.s11.length !== S.freqs.length) return;
+  TDR.freqs = S.freqs;
+  TDR.buf.push(S.s11);
+  if (TDR.buf.length > 5) TDR.buf.shift();
+  TDR.ver++;
+}
+function tdrLiveRes() {
+  if (S.shadow.transform !== 'off') return { error: 'set device Transform to Freq' };
+  if (!TDR.buf.length || TDR.key !== tdrSetupKey()) {
+    return { error: S.shadow.running ? 'waiting for sweep data' : 'paused - resume or press 1×' };
+  }
+  const key = `${TDR.ver}|${TDR.avg}|${TDR.range}|${TDR.thr}`;
+  if (TDR.liveKey !== key) {
+    const k = Math.min(TDR.avg, TDR.buf.length), s11 = medianTrace(TDR.buf.slice(-k));
+    const r = tdrCompute(TDR.freqs, s11, TDR.range);
+    if (!r.error) Object.assign(r, { peaks: tdrPeaks(r, TDR.thr), k, s11 });
+    TDR.liveKey = key;
+    TDR.liveRes = r;
+  }
+  return TDR.liveRes;
+}
+function tdrRefRes(ref) {
+  const key = `${TDR.range}|${TDR.thr}`;
+  if (ref._key !== key) {
+    const r = tdrCompute(ref.freqs, ref.s11, TDR.range);
+    if (!r.error) r.peaks = tdrPeaks(r, TDR.thr);
+    ref._res = r;
+    ref._key = key;
+  }
+  return ref._res;
+}
+const tdrBaseRef = () => TDR.refs.find(r => r.id === TDR.base) || null;
+/** Why trace a cannot be subtracted from baseline b; cal and edelay are only compared when both are known. */
+function tdrMismatch(a, b) {
+  if (a.freqs.length !== b.freqs.length || a.freqs.some((f, i) => Math.abs(f - b.freqs[i]) > 1)) return 'sweep differs from baseline';
+  if (a.cal != null && b.cal != null && a.cal !== b.cal) return 'calibration differs from baseline';
+  if (a.edelay != null && b.edelay != null && Math.abs(a.edelay - b.edelay) > 1e-3) return 'E-delay differs from baseline';
+  return '';
+}
+/** TDR of the complex S11 difference: reflections common to both traces cancel. */
+function tdrDiff(src, base) {
+  const err = tdrMismatch(src, base);
+  if (err) return { error: err };
+  const s11 = src.s11.map((v, i) => [v[0] - base.s11[i][0], v[1] - base.s11[i][1]]);
+  const r = tdrCompute(src.freqs, s11, TDR.range);
+  if (!r.error) r.peaks = tdrPeaks(r, TDR.thr);
+  return r;
+}
+function tdrRefDiff(ref, base) {
+  const key = `${TDR.range}|${TDR.thr}|${base.id}`;
+  if (ref._dkey !== key) {
+    ref._dres = tdrDiff(ref, base);
+    ref._dkey = key;
+  }
+  return ref._dres;
+}
+function tdrLiveDiff(base) {
+  const r = tdrLiveRes();
+  if (r.error) return r;
+  const key = `${TDR.liveKey}|${base.id}`;
+  if (TDR.diffKey !== key) {
+    const d = tdrDiff({ freqs: TDR.freqs, s11: r.s11, cal: S.cal.includes("cal'ed"), edelay: S.edelay }, base);
+    if (!d.error) d.k = r.k;
+    TDR.diffKey = key;
+    TDR.diffRes = d;
+  }
+  return TDR.diffRes;
+}
+/** Visible curves; stored traces first so the live trace draws on top. With a baseline, each is trace − baseline. */
+function tdrCurves() {
+  const base = tdrBaseRef(), out = [];
+  for (const ref of TDR.refs) {
+    if (!ref.show || ref === base) continue;
+    out.push({ label: base ? `${ref.label} − ${base.label}` : ref.label, color: tdrColor(ref), r: base ? tdrRefDiff(ref, base) : tdrRefRes(ref) });
+  }
+  if (TDR.live) {
+    const r = base ? tdrLiveDiff(base) : tdrLiveRes(), name = r.k > 1 ? `Live (median ${r.k})` : 'Live';
+    out.push({ label: base ? `${name} − ${base.label}` : name, color: COLORS[0], r, live: true });
+  }
+  return out;
+}
+function niceStep(range, maxTicks, mults = [1, 2, 5]) {
+  const raw = range / Math.max(1, maxTicks), p = 10 ** Math.floor(Math.log10(raw));
+  return [...mults, 10].map(m => m * p).find(s => s >= raw * (1 - 1e-9));
+}
+
+function drawTdr() {
+  const g = fitCanvas(tdrCv);
+  if (!g) return;
+  const { ctx, w, h } = g, MUTED = '#9aa0a6', L = 40, R = 8;
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
+  ctx.font = '10px ui-monospace, Consolas, monospace'; ctx.textBaseline = 'top'; ctx.textAlign = 'left';
+  const curves = tdrCurves(), ok = curves.filter(c => !c.r.error), base = tdrBaseRef();
+  const info = (ok.find(c => c.live) || ok[0] || {}).r;
+  let y = 3;
+  if (info) {
+    ctx.fillStyle = MUTED;
+    ctx.fillText(`S11 TDR${base ? ' change vs baseline' : ''}  ${fmtFreq(info.start, 0)}–${fmtFreq(info.start + info.span, 0)}  ${info.n} pts  ~${(1e9 / info.span).toPrecision(2)} ns resolution  alias-free to ${info.maxDelay.toFixed(0)} ns`, 4, y);
+    y += 13;
+  }
+  let x = 4;
+  for (const c of curves) {
+    const txt = c.r.error ? `${c.label}: ${c.r.error}` : c.label, tw = ctx.measureText(txt).width + 12;
+    if (x > 4 && x + tw > w - R) { x = 4; y += 12; }
+    ctx.fillStyle = c.color; ctx.fillRect(x, y + 4, 9, 2);
+    ctx.fillStyle = c.r.error ? '#f0a020' : c.color; ctx.fillText(txt, x + 12, y);
+    x += tw + 10;
+  }
+  if (curves.length) y += 15;
+  const axisH = h - y > 220 ? 26 : 14, W = Math.max(10, w - L - R), avail = Math.max(20, h - y - axisH);
+  TDR.geom = null;
+  if (!ok.length) {
+    ctx.fillStyle = MUTED; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(curves.length ? 'No TDR data yet' : 'No traces: tick "live trace" or store / import one in the TDR tab', w / 2, y + avail / 2);
+    return;
+  }
+  const end = Math.max(...ok.map(c => c.r.end)), X = t => L + W * t / end;
+  const showSig = avail >= 150 && ok.some(c => c.r.sig), gap = showSig ? 14 : 0;
+  const h1 = showSig ? Math.round((avail - gap) * 0.42) : 0;
+  const p1 = { T: y, H: h1 }, p2 = { T: y + h1 + gap, H: avail - h1 - gap };
+  TDR.geom = { L, W, end };
+  const xs = niceStep(end, Math.max(2, Math.floor(W / 48))), nx = Math.floor(end / xs + 1e-9);
+  const frame = (p, yTicks, Y) => {
+    ctx.strokeStyle = '#363636'; ctx.lineWidth = 1; ctx.beginPath();
+    for (let k = 0; k <= nx; k++) { const px = Math.round(X(k * xs)) + 0.5; ctx.moveTo(px, p.T); ctx.lineTo(px, p.T + p.H); }
+    for (const v of yTicks) { const py = Math.round(Y(v)) + 0.5; ctx.moveTo(L, py); ctx.lineTo(L + W, py); }
+    ctx.stroke();
+    ctx.fillStyle = MUTED; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    for (const v of yTicks) ctx.fillText(Math.abs(v) < 1e-12 ? '0' : String(+v.toPrecision(3)), L - 3, clamp(Y(v), p.T + 5, p.T + p.H - 5));
+  };
+  const plot = (p, c, arr, Y) => {
+    ctx.save(); ctx.beginPath(); ctx.rect(L, p.T, W, p.H); ctx.clip();
+    ctx.strokeStyle = c.color; ctx.lineWidth = c.live ? 1.6 : 1.3; ctx.lineJoin = 'round'; ctx.beginPath();
+    for (let j = 0; j < arr.length; j++) { const px = X(c.r.t[j]), py = Y(arr[j]); if (j) ctx.lineTo(px, py); else ctx.moveTo(px, py); }
+    ctx.stroke(); ctx.restore();
+  };
+  const title = (p, txt) => {        // top-right: entry reflections usually peak at the left
+    const tw = ctx.measureText(txt).width;
+    ctx.textAlign = 'right'; ctx.textBaseline = 'top'; ctx.fillStyle = MUTED;
+    ctx.fillText(txt, L + W - 4, p.T + 3);
+    return [L + W - tw - 6, p.T + 1, tw + 4, 13];
+  };
+  if (showSig) {
+    let lo = 0, hi = 0;
+    for (const c of ok) if (c.r.sig) for (const v of c.r.sig) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    if (base) {           // changes are usually small: symmetric autoscale instead of the ±0.25 minimum
+      hi = niceStep(Math.max(-lo, hi, 0.01), 1, [1, 2, 2.5, 5]); lo = -hi;
+    } else {
+      lo = Math.min(-0.25, Math.floor(lo * 4) / 4); hi = Math.max(0.25, Math.ceil(hi * 4) / 4);
+    }
+    const Y = v => p1.T + p1.H * (hi - v) / (hi - lo), ys = niceStep(hi - lo, Math.max(2, Math.floor(p1.H / 16)), [1, 2.5, 5]), ticks = [];
+    for (let v = Math.ceil(lo / ys - 1e-9) * ys; v <= hi + 1e-9; v += ys) ticks.push(v);
+    frame(p1, ticks, Y);
+    ctx.strokeStyle = '#6a6a6a'; ctx.beginPath(); ctx.moveTo(L, Math.round(Y(0)) + 0.5); ctx.lineTo(L + W, Math.round(Y(0)) + 0.5); ctx.stroke();
+    for (const c of ok) if (c.r.sig) plot(p1, c, c.r.sig, Y);
+    title(p1, base ? 'Signed change vs baseline (+ = toward open, − = toward short)' : 'Signed response (low-pass; +1 = open, −1 = short)');
+  }
+  let top = 0;
+  for (const c of ok) for (const v of c.r.env) top = Math.max(top, dbOf(v));
+  top = Math.ceil(top / 10) * 10;
+  const bot = Math.min(TDR.floor, top - 10), dbs = p2.H * 10 / (top - bot) >= 14 ? 10 : 20, dbTicks = [];
+  const Y2 = db => p2.T + p2.H * clamp((top - db) / (top - bot), 0, 1);
+  for (let v = top; v >= bot - 1e-9; v -= dbs) dbTicks.push(v);
+  frame(p2, dbTicks, Y2);
+  if (TDR.thr > bot && TDR.thr < top) {
+    const py = Math.round(Y2(TDR.thr)) + 0.5;
+    ctx.strokeStyle = '#f0a02070'; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(L, py); ctx.lineTo(L + W, py); ctx.stroke(); ctx.setLineDash([]);
+  }
+  for (const c of ok) plot(p2, c, c.r.env, v => Y2(dbOf(v)));
+  const placed = [title(p2, base ? 'Change vs baseline (dB; 0 dB = full reflection)' : 'Envelope (dB; 0 dB = full reflection)')], labels = [];
+  for (const c of ok) for (const p of c.r.peaks || []) {
+    const px = X(p.t), py = Y2(dbOf(p.amp));
+    ctx.fillStyle = c.color; ctx.beginPath(); ctx.arc(px, py, 2.5, 0, 2 * Math.PI); ctx.fill();
+    labels.push({ px, py, amp: p.amp, color: c.color, txt: `${p.t.toFixed(2)} ns` });
+  }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const lb of labels.sort((a, b) => b.amp - a.amp)) {     // strongest first; skip labels that would overlap
+    const tw = ctx.measureText(lb.txt).width + 2, cx = clamp(lb.px, L + tw / 2, L + W - tw / 2);
+    for (const cy of [lb.py - 10, lb.py + 10]) {
+      const box = [cx - tw / 2, cy - 6, tw, 12];
+      if (box[1] < p2.T || box[1] + 12 > p2.T + p2.H) continue;
+      if (placed.some(b => box[0] < b[0] + b[2] && b[0] < box[0] + box[2] && box[1] < b[1] + b[3] && b[1] < box[1] + box[3])) continue;
+      placed.push(box);
+      ctx.fillStyle = lb.color; ctx.fillText(lb.txt, cx, cy);
+      break;
+    }
+  }
+  if (TDR.cursor != null && TDR.cursor <= end) {
+    const px = Math.round(X(TDR.cursor)) + 0.5;
+    ctx.strokeStyle = '#ffffffa0'; ctx.setLineDash([3, 3]); ctx.beginPath();
+    ctx.moveTo(px, showSig ? p1.T : p2.T); ctx.lineTo(px, p2.T + p2.H); ctx.stroke(); ctx.setLineDash([]);
+  }
+  ctx.fillStyle = MUTED; ctx.textBaseline = 'top'; ctx.textAlign = 'center';
+  const yb = p2.T + p2.H + 2;
+  for (let k = 0; k <= nx; k++) {
+    const txt = String(+(k * xs).toFixed(3)), half = ctx.measureText(txt).width / 2;
+    ctx.fillText(txt, clamp(X(k * xs), half + 1, w - half - 1), yb);
+  }
+  if (axisH > 14) ctx.fillText(`Round-trip delay (ns) · 1 ns ≈ ${tdrDist(1)} at VF ${S.vf}%`, L + W / 2, yb + 12);
+}
+
+function tdrReadout() {
+  const ok = tdrCurves().filter(c => !c.r.error), rows = [], t = TDR.cursor;
+  if (t != null) {
+    let h = `<div class="mrow act"><span class="v0"><span class="mk">⌖</span>${t.toFixed(2)} ns ${esc(tdrDist(t))}</span>`;
+    for (const c of ok) h += `<span class="v" style="color:${c.color}">${t <= c.r.end ? esc(tdrAmp(c.r.envAt(t), c.r.sigAt && c.r.sigAt(t))) : '—'}</span>`;
+    rows.push(h + '</div>');
+  }
+  for (const c of ok) {
+    const ps = c.r.peaks || [];
+    rows.push(`<div><span class="pl" style="color:${c.color}">${esc(c.label)}</span>${ps.length
+      ? ps.map(p => `<span class="pk" data-tt="${p.t}" title="move the cursor here">${p.t.toFixed(2)} ns ${esc(tdrDist(p.t))} <b>${esc(tdrAmp(p.amp, p.sig))}</b></span>`).join('')
+      : `<span class="muted">no peaks ≥ ${TDR.thr} dB</span>`}</div>`);
+  }
+  $('#readout').innerHTML = rows.join('');
+}
+function tdrPointer(e) {
+  const g = TDR.geom;
+  if (!g) return;
+  TDR.cursor = clamp((e.clientX - tdrCv.getBoundingClientRect().left - g.L) / g.W, 0, 1) * g.end;
+  drawTdr(); renderReadout();
+}
+function bindTdr() {
+  tdrCv.addEventListener('pointerdown', e => {
+    if (TDR.geom && e.offsetX < TDR.geom.L) { TDR.cursor = null; drawTdr(); renderReadout(); return; }   // tap the y-axis: clear cursor
+    TDR.drag = true;
+    tdrCv.setPointerCapture(e.pointerId);
+    tdrPointer(e);
+  });
+  tdrCv.addEventListener('pointermove', e => { if (TDR.drag) tdrPointer(e); });
+  const end = () => { TDR.drag = false; };
+  tdrCv.addEventListener('pointerup', end);
+  tdrCv.addEventListener('pointercancel', end);
+}
+
+function renderRefs() {
+  $('#tdrRefs').innerHTML = TDR.refs.map((r, k) => `
+    <div class="rrow" data-r="${k}">
+      <button class="rtog${r.show ? '' : ' off'}" data-ra="tog" style="color:${tdrColor(r)}" title="show / hide">●</button>
+      <span class="rlab" data-ra="ren" title="${esc(r.note)} (tap to rename)">${esc(r.label)}<small>${esc(r.note)}</small></span>
+      <button data-ra="csv" title="download CSV for nanovna_vf.py analyze">CSV</button>
+      <button data-ra="del" class="danger" title="delete">×</button>
+    </div>`).join('');
+  $('#tdrBase').innerHTML = '<option value="">Off (overlay)</option>' +
+    TDR.refs.map(r => `<option value="${esc(r.id)}">${esc(r.label)}</option>`).join('');
+  $('#tdrBase').value = tdrBaseRef() ? TDR.base : '';
+}
+function setTdrBase(id) {
+  TDR.base = id;
+  localStorage.setItem('tdrBase', id);
+}
+function tdrRefAction(e) {
+  const a = e.target.closest('[data-ra]'), row = e.target.closest('[data-r]');
+  if (!a || !row) return;
+  const k = +row.dataset.r, ref = TDR.refs[k];
+  if (a.dataset.ra === 'csv') return download(`${ref.label.replace(/[^\w.-]+/g, '_') || 'trace'}.csv`, captureCsv(ref.freqs, ref.s11), 'text/csv');
+  if (a.dataset.ra === 'tog') ref.show = !ref.show;
+  else if (a.dataset.ra === 'ren') {
+    const v = prompt('Rename stored trace', ref.label);
+    if (v == null || !v.trim()) return;
+    ref.label = v.trim().slice(0, 60);
+  } else if (a.dataset.ra === 'del') {
+    if (!confirm(`Delete stored trace "${ref.label}"?`)) return;
+    if (ref.id === TDR.base) setTdrBase('');
+    TDR.refs.splice(k, 1);
+  }
+  saveRefs(); renderRefs(); renderAll();
+}
+function tdrAddRef(label, freqs, s11, note, { cal = null, edelay = null } = {}) {
+  const used = new Set(TDR.refs.map(r => r.color));
+  let color = 0;
+  while (used.has(color)) color++;
+  TDR.refs.push({ label, freqs, s11, note, show: true, color, id: newRefId(), cal, edelay });
+  saveRefs(); renderRefs(); renderAll();
+}
+function tdrStore() {
+  const r = tdrLiveRes();
+  if (r.error) return toast(`cannot store: ${r.error}`, 'err');
+  const label = ($('#tdrLabel').value.trim() || `Trace ${TDR.refs.length + 1}`).slice(0, 60), cal = S.cal.includes("cal'ed");
+  tdrAddRef(label, TDR.freqs.slice(), r.s11.map(v => v.slice()),
+    `${new Date().toLocaleString()} · median ${r.k} · ${cal ? 'cal on' : 'no cal'}`, { cal, edelay: S.edelay });
+  $('#tdrLabel').value = '';
+  toast(`stored "${label}"`, 'ok');
+}
+async function tdrImport(e) {
+  for (const f of [...e.target.files]) {
+    try {
+      const cap = parseCapture(f.name, await f.text());
+      tdrAddRef(f.name.replace(/\.[^.]+$/, '').slice(0, 60), cap.freqs, cap.s11, `${f.name}${cap.sweeps > 1 ? ` · median ${cap.sweeps}` : ''}`);
+      toast(`imported ${f.name}`, 'ok');
+    } catch (err) { toast(`${f.name}: ${err.message}`, 'err'); }
+  }
+  e.target.value = '';
+}
+function renderTdrHost() {
+  segSet('tdrAvg', TDR.avg);
+  setVal($('#tdrRange'), TDR.range);
+  setVal($('#tdrFloor'), TDR.floor);
+  setVal($('#tdrThr'), TDR.thr);
+  $('#tdrLive').checked = TDR.live;
+  setVal($('#tdrBase'), tdrBaseRef() ? TDR.base : '');
+  const b = $('#tdrShow'), on = S.view === 'tdr';
+  b.classList.toggle('accent', on);
+  b.textContent = on ? 'Hide TDR chart' : 'Show TDR chart';
+}
+
 /* ------------------------------------------------------- readout + bars */
 function renderReadout() {
+  if (effectiveView() === 'tdr') return tdrReadout();
   const n = S.freqs.length, rows = [];
   S.markers.forEach((m, k) => {
     if (!m.enabled || m.index == null || m.index >= n) return;
@@ -792,6 +1152,7 @@ function renderTdr() {
   setVal($('#edelay'), +S.edelay.toFixed(3));
   const sec = S.edelay * 1e-12;
   $('#edLen').textContent = `E-delay ${si(sec, 's')} ≈ ${si(sec * C0 * S.vf / 100, 'm')} of line at VF ${S.vf}%`;
+  renderTdrHost();
 }
 
 function renderSys() {
@@ -895,7 +1256,7 @@ async function exportCsv() {
   download(`nanovna-${stamp()}.csv`, out.join('\n') + '\n', 'text/csv');
 }
 function exportPng() {
-  const cvs = [rectCv, smithCv].filter(c => c.offsetParent && c.width);
+  const cvs = [rectCv, smithCv, tdrCv].filter(c => c.offsetParent && c.width);
   if (!cvs.length) return toast('no chart visible', 'err');
   const W = cvs.reduce((a, c) => a + c.width, 0), H = Math.max(...cvs.map(c => c.height));
   const o = document.createElement('canvas');
@@ -1043,6 +1404,9 @@ const ACTIONS = {
   clearconfig: () => confirm('ERASE all config and ALL calibration slots?') && confirm('Really erase everything?') && send('clearconfig 1234'),
   capture,
   lcdPng: () => $('#lcd').toBlob(b => download(`nanovna-lcd-${stamp()}.png`, b)),
+  tdrShow: () => setView(S.view === 'tdr' ? TDR.prevView : 'tdr'),
+  tdrStore,
+  tdrImport: () => $('#tdrFile').click(),
 };
 
 /* --------------------------------------------------------------- console */
@@ -1055,6 +1419,18 @@ function termLog(cmd, lines) {
 function showTerm(cmd) { selectTab('term', 'open'); send(cmd); }
 
 /* ------------------------------------------------------------ navigation */
+const VIEWS = ['auto', 'rect', 'smith', 'split', 'tdr'];
+function setView(v) {
+  const prev = S.view;
+  S.view = v;
+  localStorage.setItem('view', v);
+  if (v === 'tdr' && prev !== 'tdr') {
+    TDR.prevView = prev;
+    // Host TDR transforms frequency-domain S11 itself; the device transform would hand it time-domain data.
+    if (S.shadow.transform !== 'off') send('transform off', { okMsg: 'device transform set to Freq for host TDR' });
+  }
+  renderAll();
+}
 /** mode: 'toggle' (tab bar), 'open' or 'close' */
 function selectTab(tab, mode = 'toggle') {
   if (mode === 'close' || (mode === 'toggle' && tab === S.tab && S.panelOpen)) S.panelOpen = false;
@@ -1078,6 +1454,9 @@ function init() {
   buildMarkerRows();
   bindChart(rectCv, idxFromRect);
   bindChart(smithCv, idxFromSmith);
+  bindTdr();
+  saveRefs();          // persists ids given to traces stored by earlier versions
+  renderRefs();
 
   document.addEventListener('click', e => {
     const a = e.target.closest('[data-act]');
@@ -1089,12 +1468,14 @@ function init() {
   $('#btnRun').onclick = () => send(S.shadow.running ? 'pause' : 'resume');
   $('#btnSingle').onclick = async () => {
     const seq0 = ++S.seq;
+    $('#btnSingle').disabled = true;
     setBusy(+1);
-    try { applyPoll(await api('POST', '/api/single', { s21: needS21(), markers: true }), seq0); }
-    catch (e) { toast(e.message, 'err'); } finally { setBusy(-1); }
+    try {
+      const d = await api('POST', '/api/single', { s21: needS21(), markers: true });
+      applyPoll(d, seq0, true);
+    } catch (e) { toast(e.message, 'err'); }
+    finally { $('#btnSingle').disabled = false; setBusy(-1); }
   };
-  const VIEWS = ['auto', 'rect', 'smith', 'split'];
-  const setView = v => { S.view = v; localStorage.setItem('view', v); renderAll(); };
   $('#btnView').onclick = () => setView(VIEWS[(VIEWS.indexOf(S.view) + 1) % VIEWS.length]);
   $('#viewSeg').onclick = e => { const b = e.target.closest('button'); if (b) setView(b.dataset.v); };
 
@@ -1113,6 +1494,8 @@ function init() {
     if (p) send(`sweep ${p[1]} ${p[2]}`, { okMsg: p[0] });
   };
   $('#readout').onclick = e => {
+    const p = e.target.closest('[data-tt]');
+    if (p) { TDR.cursor = +p.dataset.tt; drawTdr(); renderReadout(); return; }
     const r = e.target.closest('[data-m]');
     if (r) { S.active = +r.dataset.m; S.markersDirty = true; send(`marker ${S.active + 1} on`, { log: false }); }
   };
@@ -1151,6 +1534,24 @@ function init() {
   $$('[data-ed]').forEach(b => {
     b.onclick = () => { const d = +b.dataset.ed; S.edelay = d === 0 ? 0 : S.edelay + d; send(`edelay ${+S.edelay.toFixed(3)}`); };
   });
+
+  // host TDR
+  $('#tdrAvg').onclick = e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    TDR.avg = +b.dataset.v; localStorage.setItem('tdrAvg', TDR.avg); renderAll();
+  };
+  for (const [id, key, lo, hi, msg] of [['#tdrRange', 'range', 1, 10000, 'range 1–10000 ns'], ['#tdrFloor', 'floor', -150, -10, 'floor −150 to −10 dB'], ['#tdrThr', 'thr', -150, 0, 'peak threshold −150 to 0 dB']]) {
+    $(id).onchange = e => {
+      const v = parseFloat(e.target.value);
+      if (!(v >= lo && v <= hi)) { toast(msg, 'err'); e.target.value = TDR[key]; return; }
+      TDR[key] = v; localStorage.setItem('tdr' + key[0].toUpperCase() + key.slice(1), v); renderAll();
+    };
+  }
+  $('#tdrLive').onchange = e => { TDR.live = e.target.checked; localStorage.setItem('tdrLive', TDR.live ? '1' : '0'); renderAll(); };
+  $('#tdrFile').onchange = tdrImport;
+  $('#tdrRefs').onclick = tdrRefAction;
+  $('#tdrBase').onchange = e => { setTdrBase(e.target.value); renderAll(); };
   $('#lcdAuto').onchange = lcdLoop;
 
   // console
