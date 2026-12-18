@@ -4,13 +4,39 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
 const COLORS = ['#ffe31f', '#00bfe7', '#1fe300', '#e7079f'];   // device default trace colors
-const TYPES = ['logmag', 'phase', 'delay', 'smith', 'polar', 'linear', 'swr', 'real', 'imag', 'r', 'x'];
-const TYPE_LABEL = { logmag: 'LogMag', phase: 'Phase', delay: 'Delay', smith: 'Smith', polar: 'Polar', linear: 'Linear', swr: 'SWR', real: 'Real', imag: 'Imag', r: 'R', x: 'X' };
-const TYPE_SHORT = { logmag: 'LOG', phase: 'PHS', delay: 'DLY', smith: 'SMITH', polar: 'POLAR', linear: 'LIN', swr: 'SWR', real: 'RE', imag: 'IM', r: 'R', x: 'X' };
-const UNIT = { logmag: 'dB', phase: '°', delay: 's', linear: '', swr: '', real: '', imag: '', r: 'Ω', x: 'Ω', smith: '', polar: '' };
+const BASE_TYPES = ['logmag', 'phase', 'delay', 'smith', 'polar', 'linear', 'swr', 'real', 'imag', 'r', 'x'];
+const DISLORD_TYPES = [...BASE_TYPES, 'z', 'zp', 'q', 'g', 'b', 'y', 'rp', 'xp', 'sc', 'sl', 'pc', 'pl', 'rser', 'xser', 'zser', 'rsh', 'xsh', 'zsh', 'q21'];
+const TYPE_LABEL = {
+  logmag: 'LogMag', phase: 'Phase', delay: 'Delay', smith: 'Smith', polar: 'Polar', linear: 'Linear', swr: 'SWR',
+  real: 'Real', imag: 'Imag', r: 'R', x: 'X', z: '|Z|', zp: 'Z phase', q: 'Q',
+  g: 'G', b: 'B', y: '|Y|', rp: 'Rp', xp: 'Xp', sc: 'Cs', sl: 'Ls', pc: 'Cp', pl: 'Lp',
+  rser: 'Rser (S21)', xser: 'Xser (S21)', zser: '|Zser| (S21)', rsh: 'Rsh (S21)', xsh: 'Xsh (S21)', zsh: '|Zsh| (S21)', q21: 'Q (S21)',
+};
+const TYPE_SHORT = {
+  logmag: 'LOG', phase: 'PHS', delay: 'DLY', smith: 'SMITH', polar: 'POLAR', linear: 'LIN', swr: 'SWR',
+  real: 'RE', imag: 'IM', r: 'R', x: 'X', z: '|Z|', zp: 'ZPH', q: 'Q',
+  g: 'G', b: 'B', y: '|Y|', rp: 'Rp', xp: 'Xp', sc: 'Cs', sl: 'Ls', pc: 'Cp', pl: 'Lp',
+  rser: 'Rser', xser: 'Xser', zser: '|Zser|', rsh: 'Rsh', xsh: 'Xsh', zsh: '|Zsh|', q21: 'Q21',
+};
+const UNIT = {
+  logmag: 'dB', phase: '°', delay: 's', linear: '', swr: '', real: '', imag: '', r: 'Ω', x: 'Ω', smith: '', polar: '',
+  z: 'Ω', zp: '°', q: '', g: 'S', b: 'S', y: 'S', rp: 'Ω', xp: 'Ω', sc: 'F', sl: 'H', pc: 'F', pl: 'H',
+  rser: 'Ω', xser: 'Ω', zser: 'Ω', rsh: 'Ω', xsh: 'Ω', zsh: 'Ω', q21: '',
+};
 // firmware trace_info[]: default refpos and scale unit per format
-const DEF_REFPOS = { logmag: 7, phase: 4, delay: 4, smith: 0, polar: 0, linear: 0, swr: 0, real: 4, imag: 4, r: 0, x: 4 };
-const SCALE_UNIT = { logmag: 10, phase: 90, delay: 1e-9, smith: 1, polar: 1, linear: 0.125, swr: 1, real: 0.25, imag: 0.25, r: 100, x: 100 };
+const DEF_REFPOS = {
+  logmag: 7, phase: 4, delay: 4, smith: 0, polar: 0, linear: 0, swr: 0, real: 4, imag: 4, r: 0, x: 4,
+  z: 0, zp: 4, q: 0, g: 0, b: 4, y: 0, rp: 0, xp: 4, sc: 4, sl: 4, pc: 4, pl: 4,
+  rser: 0, xser: 4, zser: 0, rsh: 0, xsh: 4, zsh: 0, q21: 0,
+};
+const SCALE_UNIT = {
+  logmag: 10, phase: 90, delay: 1e-9, smith: 1, polar: 1, linear: 0.125, swr: 1, real: 0.25, imag: 0.25, r: 100, x: 100,
+  z: 100, zp: 90, q: 10, g: 1e-2, b: 1e-2, y: 1e-2, rp: 100, xp: 100, sc: 1e-9, sl: 1e-6, pc: 1e-9, pl: 1e-6,
+  rser: 100, xser: 100, zser: 100, rsh: 100, xsh: 100, zsh: 100, q21: 10,
+};
+const typeLabel = t => TYPE_LABEL[t] || t;
+const typeShort = t => TYPE_SHORT[t] || String(t || '').toUpperCase();
+const typeUnit = t => UNIT[t] ?? '';
 const DEFAULT_TRACES = [['logmag', 0], ['logmag', 1], ['smith', 0], ['phase', 1]];
 const isPolar = t => t === 'smith' || t === 'polar';
 const Z0 = 50, C0 = 299792458, FFT_SIZE = 256;
@@ -170,6 +196,7 @@ async function pollLoop() {
 function applyPoll(d, seq0) {
   S.connected = true; S.connErr = '';
   S.ident = d.ident; S.port = d.port; S.sweep = d.sweep;
+  applyCaps();
   S.freqs = d.freqs; S.s11 = d.s11; S.s21 = d.s21;
   S.cal = d.cal; S.vbat = d.vbat;
   Object.assign(S.shadow, d.shadow);
@@ -198,10 +225,25 @@ function groupDelay(data, i) {
   if (!a || !b || a[0] == null || b[0] == null || !df) return null;
   return Math.atan2(b[0] * a[1] - b[1] * a[0], b[0] * a[0] + b[1] * a[1]) / (2 * Math.PI * df);
 }
+function yOf(re, im) {
+  const [R, X] = zOf(re, im), d = R * R + X * X;
+  return d ? [R / d, -X / d] : [Infinity, Infinity];
+}
+function zSerOf(re, im) {
+  const d = re * re + im * im;
+  if (!d) return [Infinity, Infinity];
+  return [2 * Z0 * ((re - d) / d), -2 * Z0 * (im / d)];
+}
+function zShOf(re, im) {
+  const dr = 1 - re, d = dr * dr + im * im;
+  if (!d) return [Infinity, Infinity];
+  return [0.5 * Z0 * ((re * dr - im * im) / d), 0.5 * Z0 * (im / d)];
+}
 function calc(type, data, i) {
   const v = data[i];
   if (!v || v[0] == null || v[1] == null) return null;
   const [re, im] = v;
+  const w = 2 * Math.PI * (S.freqs[i] || 0);
   switch (type) {
     case 'logmag': return 10 * Math.log10(re * re + im * im);
     case 'phase': return Math.atan2(im, re) * 180 / Math.PI;
@@ -211,6 +253,25 @@ function calc(type, data, i) {
     case 'imag': return im;
     case 'r': return zOf(re, im)[0];
     case 'x': return zOf(re, im)[1];
+    case 'z': { const [R, X] = zOf(re, im); return Math.hypot(R, X); }
+    case 'zp': { const [R, X] = zOf(re, im); return Math.atan2(X, R) * 180 / Math.PI; }
+    case 'q': { const [R, X] = zOf(re, im); return R ? Math.abs(X / R) : Infinity; }
+    case 'g': return yOf(re, im)[0];
+    case 'b': return yOf(re, im)[1];
+    case 'y': { const [G, B] = yOf(re, im); return Math.hypot(G, B); }
+    case 'rp': { const G = yOf(re, im)[0]; return G ? 1 / G : Infinity; }
+    case 'xp': { const B = yOf(re, im)[1]; return B ? -1 / B : Infinity; }
+    case 'sc': { const X = zOf(re, im)[1]; return w && X ? -1 / (w * X) : null; }
+    case 'sl': { const X = zOf(re, im)[1]; return w ? X / w : null; }
+    case 'pc': { const B = yOf(re, im)[1]; return w ? B / w : null; }
+    case 'pl': { const B = yOf(re, im)[1]; return w && B ? -1 / (w * B) : null; }
+    case 'rser': return zSerOf(re, im)[0];
+    case 'xser': return zSerOf(re, im)[1];
+    case 'zser': { const [R, X] = zSerOf(re, im); return Math.hypot(R, X); }
+    case 'rsh': return zShOf(re, im)[0];
+    case 'xsh': return zShOf(re, im)[1];
+    case 'zsh': { const [R, X] = zShOf(re, im); return Math.hypot(R, X); }
+    case 'q21': { const [R, X] = zSerOf(re, im); return R ? Math.abs(X / R) : Infinity; }
     default: return Math.hypot(re, im);  // linear, smith, polar (|Γ|, used for search)
   }
 }
@@ -233,11 +294,17 @@ function fmtVal(type, v) {
   if (v == null || Number.isNaN(v)) return '—';
   switch (type) {
     case 'logmag': return v.toFixed(2) + ' dB';
-    case 'phase': return v.toFixed(1) + '°';
+    case 'phase': case 'zp': return v.toFixed(1) + '°';
     case 'delay': return si(v, 's');
     case 'swr': return isFinite(v) ? v.toFixed(3) : '∞';
-    case 'r': case 'x': return si(v, 'Ω');
-    default: return v.toFixed(4);
+    case 'q': case 'q21': return isFinite(v) ? v.toFixed(2) : '∞';
+    case 'r': case 'x': case 'z': case 'rp': case 'xp':
+    case 'rser': case 'xser': case 'zser': case 'rsh': case 'xsh': case 'zsh':
+      return si(v, 'Ω');
+    case 'g': case 'b': case 'y': return si(v, 'S');
+    case 'sc': case 'pc': return si(v, 'F');
+    case 'sl': case 'pl': return si(v, 'H');
+    default: return isFinite(v) ? v.toFixed(4) : '∞';
   }
 }
 function zText(re, im) {
@@ -256,7 +323,8 @@ function valText(t, i) {
   if (t.type === 'polar') return `${Math.hypot(v[0], v[1]).toFixed(3)}∠${(Math.atan2(v[1], v[0]) * 180 / Math.PI).toFixed(1)}°`;
   return fmtVal(t.type, S.series[t.id] ? S.series[t.id][i] : calc(t.type, data, i));
 }
-const fmtScale = t => (t.type === 'delay' ? si(t.scale, 's', 3) : String(+(+t.scale).toPrecision(4)));
+const SI_SCALE_TYPES = new Set(['delay', 'g', 'b', 'y', 'sc', 'sl', 'pc', 'pl']);
+const fmtScale = t => (SI_SCALE_TYPES.has(t.type) ? si(t.scale, typeUnit(t.type), 3) : String(+(+t.scale).toPrecision(4)));
 
 /* ---------------------------------------------------------------- charts */
 const rectCv = $('#rect'), smithCv = $('#smith');
@@ -297,7 +365,7 @@ function legendLayout(ctx, traces, x0, maxX) {
   const items = [];
   let x = x0, line = 0;
   for (const t of traces) {
-    const txt = `${t.ch ? 'S21' : 'S11'} ${TYPE_SHORT[t.type]} ${fmtScale(t)}${t.type === 'delay' ? '' : UNIT[t.type]}/`;
+    const txt = `${t.ch ? 'S21' : 'S11'} ${typeShort(t.type)} ${fmtScale(t)}${SI_SCALE_TYPES.has(t.type) ? '' : typeUnit(t.type)}/`;
     const w = ctx.measureText(txt).width;
     if (x > x0 && x + w > maxX) { line++; x = x0; }
     items.push({ t, txt, x, line });
@@ -564,15 +632,41 @@ function renderSweep() {
   setVal($('#fCw'), s.mode === 'cw' ? fmtFreq(s.center, 0) : '');
 }
 
+let curTypeList = '';
+function syncTraceTypeOptions(dislord) {
+  const list = dislord ? DISLORD_TYPES : BASE_TYPES;
+  const key = list.join(',');
+  if (curTypeList === key) return;
+  curTypeList = key;
+  const html = list.map(x => `<option value="${x}">${typeLabel(x)}</option>`).join('');
+  $$('#traceRows .ttype').forEach(sel => {
+    const v = sel.value;
+    sel.innerHTML = html;
+    if (v) sel.value = v;
+  });
+}
+
+function applyCaps() {
+  const caps = S.ident && S.ident.caps;
+  if (!caps) return;
+  $$('[data-cap]').forEach(el => { el.hidden = !caps[el.dataset.cap]; });
+  const autoBtn = $('#powerSeg button[data-auto]');
+  if (autoBtn) autoBtn.dataset.v = String(caps.power_auto ?? -1);
+  const ifOfs = $('#ifOffset');
+  if (ifOfs) ifOfs.placeholder = caps.dislord ? '12000' : '5000';
+  syncTraceTypeOptions(!!caps.dislord);
+}
+
 function buildTraceRows() {
   $('#traceRows').innerHTML = S.traces.map((t, i) => `
     <div class="trow" data-t="${i}">
       <button class="tbtn" style="color:${COLORS[i]};border-color:${COLORS[i]}" title="toggle trace">T${i}</button>
-      <select class="ttype">${TYPES.map(x => `<option value="${x}">${TYPE_LABEL[x]}</option>`).join('')}</select>
+      <select class="ttype">${BASE_TYPES.map(x => `<option value="${x}">${typeLabel(x)}</option>`).join('')}</select>
       <select class="tch"><option value="0">S11</option><option value="1">S21</option></select>
       <input class="tscale" inputmode="text" autocomplete="off">
       <input class="tref" inputmode="decimal" autocomplete="off">
     </div>`).join('');
+  curTypeList = BASE_TYPES.join(',');
   const box = $('#traceRows');
   box.addEventListener('click', e => {
     const b = e.target.closest('.tbtn');
@@ -588,8 +682,8 @@ function buildTraceRows() {
     if (el.classList.contains('ttype') || el.classList.contains('tch')) {
       const type = $('.ttype', row).value, ch = +$('.tch', row).value;
       if (type !== t.type) {                     // firmware resets refpos, keeps internal scale
-        t.scale = t.scale / SCALE_UNIT[t.type] * SCALE_UNIT[type];
-        t.refpos = DEF_REFPOS[type];
+        t.scale = t.scale / (SCALE_UNIT[t.type] || 1) * (SCALE_UNIT[type] || 1);
+        t.refpos = DEF_REFPOS[type] ?? 0;
       }
       Object.assign(t, { type, ch, enabled: true });
       send(`trace ${i} ${type} ${ch}`);
@@ -610,13 +704,19 @@ function renderTraces(force = false) {
   $$('#traceRows .trow').forEach(row => {
     const t = S.traces[+row.dataset.t];
     $('.tbtn', row).classList.toggle('off', !t.enabled);
-    if (force || document.activeElement !== $('.ttype', row)) $('.ttype', row).value = t.type;
+    const tsel = $('.ttype', row);
+    if (t.type && ![...tsel.options].some(o => o.value === t.type)) {
+      const opt = document.createElement('option');
+      opt.value = t.type; opt.textContent = typeLabel(t.type);
+      tsel.appendChild(opt);
+    }
+    if (force || document.activeElement !== tsel) tsel.value = t.type;
     if (force || document.activeElement !== $('.tch', row)) $('.tch', row).value = String(t.ch ?? 0);
     const sc = $('.tscale', row), rf = $('.tref', row);
     if (force) { sc.value = fmtScale(t); rf.value = t.refpos; } else { setVal(sc, fmtScale(t)); setVal(rf, t.refpos); }
   });
   const sel = $('#searchTrace'), cur = sel.value;
-  const opts = S.traces.filter(t => t.enabled).map(t => `<option value="${t.id}">T${t.id} ${t.ch ? 'S21' : 'S11'} ${TYPE_LABEL[t.type]}</option>`).join('');
+  const opts = S.traces.filter(t => t.enabled).map(t => `<option value="${t.id}">T${t.id} ${t.ch ? 'S21' : 'S11'} ${typeLabel(t.type)}</option>`).join('');
   if (sel.dataset.opts !== opts) { sel.innerHTML = opts; sel.dataset.opts = opts; if ([...sel.options].some(o => o.value === cur)) sel.value = cur; }
 }
 
@@ -695,10 +795,17 @@ function renderTdr() {
 }
 
 function renderSys() {
-  segSet('powerSeg', S.shadow.power);
+  const caps = S.ident && S.ident.caps;
+  const pw = (S.shadow.power === -1 || S.shadow.power === 255) ? (caps ? caps.power_auto : S.shadow.power) : S.shadow.power;
+  segSet('powerSeg', pw);
   segSet('sampleSeg', S.shadow.sample);
+  if (S.shadow.bandwidth != null) setVal($('#bwSel'), String(S.shadow.bandwidth));
+  if (S.shadow.bandwidth_hz != null) $('#bwCur').textContent = `${S.shadow.bandwidth_hz} Hz`;
+  if (S.shadow.smooth != null) setVal($('#smoothSel'), String(S.shadow.smooth));
+  if (S.shadow.measure != null) setVal($('#measureSel'), S.shadow.measure);
   const id = S.ident;
-  $('#sysInfo').textContent = id ? `${id.board} · fw ${id.version} · ${S.port || ''} · ${S.vbat ?? '?'} mV` : (S.connErr || 'not connected');
+  const fwTag = id ? `fw ${id.version}${caps && caps.dislord ? ' (DiSlord)' : ''}` : '';
+  $('#sysInfo').textContent = id ? `${id.board} · ${fwTag} · ${S.port || ''} · ${S.vbat ?? '?'} mV` : (S.connErr || 'not connected');
 }
 
 function renderControls() {
@@ -711,7 +818,16 @@ function renderAll() {
 /* --------------------------------------------------------------- actions */
 const activeMarker = () => { const m = S.markers[S.active]; return m && m.enabled && m.index != null && m.index < S.freqs.length ? m : null; };
 const needSweep = () => { if (!S.sweep) { toast('no sweep data yet', 'err'); return false; } return true; };
-const setSpan = v => needSweep() && send(`sweep span ${Math.round(clamp(v, 0, 1.49999e9))}`);
+function setSpan(v) {
+  if (!needSweep()) return;
+  const span = Math.round(clamp(v, 0, 1.5e9));
+  const half = Math.floor(span / 2);
+  let start = Math.round(S.sweep.center - half);
+  let stop = start + span;
+  if (start < 1000) { start = 1000; stop = Math.min(1.5e9, start + span); }
+  if (stop > 1.5e9) { stop = 1.5e9; start = Math.max(1000, stop - span); }
+  return send(`sweep ${start} ${stop}`);
+}
 const setCenter = v => needSweep() && send(`sweep center ${Math.round(clamp(v, 1e4, 1.5e9))}`);
 function mkrTo(kind) {
   const m = activeMarker();
@@ -825,8 +941,21 @@ async function loadInfo() {
     const j = await api('GET', '/api/info');
     S.ident = j.ident; S.port = j.port;
     Object.assign(S.shadow, j.shadow);
+    applyCaps();
     setVal($('#threshold'), j.threshold != null ? fmtFreq(j.threshold, 0) : '');
     setVal($('#vbatOfs'), j.vbat_offset ?? '');
+    if (j.offset != null) setVal($('#ifOffset'), j.offset);
+    if (j.s21offset != null) setVal($('#s21Ofs'), +j.s21offset.toFixed(3));
+    if (j.tcxo != null) setVal($('#tcxo'), fmtFreq(j.tcxo, 0));
+    if (j.bandwidth != null) {
+      const sel = $('#bwSel'), val = String(j.bandwidth);
+      if (sel && ![...sel.options].some(o => o.value === val)) {
+        const opt = document.createElement('option');
+        opt.value = val; opt.textContent = j.bandwidth_hz ? `${j.bandwidth_hz} Hz (#${val})` : `#${val}`;
+        sel.appendChild(opt);
+      }
+      setVal(sel, val);
+    }
     if (j.vbat) S.vbat = j.vbat;
     renderSys();
   } catch (e) { toast(e.message, 'err'); }
@@ -892,7 +1021,9 @@ const ACTIONS = {
   resume: () => send('resume'),
   threshold: async () => { const f = askFreq($('#threshold')); if (f && await send(`threshold ${f}`)) loadInfo(); },
   vbatOfs: async () => { const v = parseInt($('#vbatOfs').value, 10); if (isFinite(v) && await send(`vbat_offset ${v}`)) loadInfo(); },
-  offset: () => { const v = parseInt($('#ifOffset').value, 10); if (isFinite(v)) send(`offset ${v}`); else toast('invalid offset', 'err'); },
+  offset: async () => { const v = parseInt($('#ifOffset').value, 10); if (isFinite(v)) { if (await send(`offset ${v}`)) loadInfo(); } else toast('invalid offset', 'err'); },
+  s21Ofs: async () => { const v = parseFloat($('#s21Ofs').value); if (isFinite(v)) { if (await send(`s21offset ${+v.toFixed(3)}`)) loadInfo(); } else toast('invalid S21 offset', 'err'); },
+  tcxo: async () => { const f = askFreq($('#tcxo')); if (f && await send(`tcxo ${f}`)) loadInfo(); },
   gain: () => {
     const l = parseInt($('#gainL').value, 10), r = parseInt($('#gainR').value, 10);
     if (!(l >= 0 && l <= 95)) return toast('gain 0-95', 'err');
@@ -968,10 +1099,13 @@ function init() {
   $('#viewSeg').onclick = e => { const b = e.target.closest('button'); if (b) setView(b.dataset.v); };
 
   $$('[data-sw]').forEach(el => el.addEventListener('change', () => {
-    if (el.dataset.sw === 'cw' && !el.value.trim()) return;
+    const kind = el.dataset.sw;
+    if (kind === 'cw' && !el.value.trim()) return;
     const f = askFreq(el);
     if (f == null) return renderSweep();
-    send(`sweep ${el.dataset.sw} ${f}`);
+    if (kind === 'cw') send(`sweep ${f} ${f}`);
+    else if (kind === 'span') setSpan(f);
+    else send(`sweep ${kind} ${f}`);
   }));
   $('#preset').onchange = e => {
     const p = PRESETS[+e.target.value];
@@ -998,6 +1132,9 @@ function init() {
   segCmd('powerSeg', v => `power ${v}`);
   segCmd('sampleSeg', v => `sample ${v}`);
   segCmd('portSeg', v => `port ${v}`);
+  $('#bwSel').onchange = async e => { if (await send(`bandwidth ${e.target.value}`)) loadInfo(); };
+  $('#smoothSel').onchange = async e => { if (await send(`smooth ${e.target.value}`)) loadInfo(); };
+  $('#measureSel').onchange = e => send(`measure ${e.target.value}`);
   $('#vf').onchange = e => {
     const v = parseFloat(e.target.value);
     if (!(v > 0 && v <= 100)) { toast('VF 1-100 %', 'err'); return renderTdr(); }

@@ -99,7 +99,7 @@
       </div>
       <div class="row"><span class="lbl">Save</span><span class="seg slots" id="saveSlots"></span></div>
       <div class="row"><span class="lbl">Recall</span><span class="seg slots" id="recallSlots"></span></div>
-      <div class="row"><span class="lbl">Interp</span><span class="seg slots" id="interpSlots"></span></div>
+      <div class="row" data-cap="cal_in"><span class="lbl">Interp</span><span class="seg slots" id="interpSlots"></span></div>
       <p class="hint">Slot 0 loads at power-on. Save right after <b>Done</b>: changing the sweep re-interpolates from the last saved slot.</p>
     </div>
 
@@ -120,7 +120,10 @@
     <div class="pane" data-pane="sys">
       <div class="row small" id="sysInfo"></div>
       <div class="row"><span class="lbl">Port</span><select id="portSel"></select><button data-act="reconnect">Connect</button></div>
-      <div class="row"><span class="lbl">Drive</span><span class="seg" id="powerSeg"><button data-v="-1">Auto</button><button data-v="0">2mA</button><button data-v="1">4mA</button><button data-v="2">6mA</button><button data-v="3">8mA</button></span></div>
+      <div class="row"><span class="lbl">Drive</span><span class="seg" id="powerSeg"><button data-v="-1" data-auto="1">Auto</button><button data-v="0">2mA</button><button data-v="1">4mA</button><button data-v="2">6mA</button><button data-v="3">8mA</button></span></div>
+      <div class="row" data-cap="bandwidth" hidden><span class="lbl">IF BW</span><select id="bwSel"><option value="0">4000 Hz</option><option value="1">2000 Hz</option><option value="3">1000 Hz</option><option value="11">333 Hz</option><option value="39">100 Hz</option><option value="79">50 Hz</option><option value="132">30 Hz</option><option value="399">10 Hz</option></select><span id="bwCur" class="muted small"></span></div>
+      <div class="row" data-cap="smooth" hidden><span class="lbl">Smooth</span><select id="smoothSel"><option value="0">Off (0)</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option></select></div>
+      <div class="row" data-cap="s21offset" hidden><span class="lbl">S21 ofs</span><input id="s21Ofs" class="num" inputmode="decimal"><span class="muted small">dB</span><button data-act="s21Ofs">Set</button></div>
       <div class="row"><span class="lbl">CW out</span><input id="cwOut" inputmode="text" placeholder="e.g. 10M"><button data-act="cwOut">Output</button><button data-act="resume">Sweep</button></div>
       <div class="row"><span class="lbl">Harm. thr</span><input id="threshold" inputmode="text"><button data-act="threshold">Set</button></div>
       <div class="row"><span class="lbl">Vbat ofs</span><input id="vbatOfs" class="num" inputmode="numeric"><span class="muted small">mV</span><button data-act="vbatOfs">Set</button></div>
@@ -129,11 +132,13 @@
       <details>
         <summary>Advanced (diagnostics)</summary>
         <div class="row"><span class="lbl">IF offset</span><input id="ifOffset" class="num" inputmode="numeric" placeholder="5000"><span class="muted small">Hz</span><button data-act="offset">Set</button></div>
-        <div class="row"><span class="lbl">Sample</span><span class="seg" id="sampleSeg"><button data-v="gamma">Gamma</button><button data-v="ampl">Ampl</button><button data-v="ref">Ref</button></span></div>
-        <div class="row"><span class="lbl">Codec port</span><span class="seg" id="portSeg"><button data-v="0">0 TX</button><button data-v="1">1 RX</button></span></div>
-        <div class="row"><span class="lbl">Gain</span><input id="gainL" class="num" placeholder="L 0-95"><input id="gainR" class="num" placeholder="R 0-95"><button data-act="gain">Set</button></div>
-        <div class="row"><button data-act="stat">Stat</button><button data-act="threads">Threads</button><button data-act="info">Info</button></div>
-        <p class="hint">Sample = gamma for normal measurement. Gain/port are overridden by the next sweep.</p>
+        <div class="row" data-cap="tcxo" hidden><span class="lbl">TCXO</span><input id="tcxo" inputmode="text" placeholder="26M"><button data-act="tcxo">Set</button></div>
+        <div class="row" data-cap="measure" hidden><span class="lbl">Measure</span><select id="measureSel"><option value="none">None</option><option value="lc">L/C match</option><option value="lcshunt">Shunt LC</option><option value="lcseries">Series LC</option><option value="xtal">Series Xtal</option><option value="filter">Filter</option><option value="cable">Cable</option><option value="resonance">Resonance</option></select></div>
+        <div class="row" data-cap="sample"><span class="lbl">Sample</span><span class="seg" id="sampleSeg"><button data-v="gamma">Gamma</button><button data-v="ampl">Ampl</button><button data-v="ref">Ref</button></span></div>
+        <div class="row" data-cap="port"><span class="lbl">Codec port</span><span class="seg" id="portSeg"><button data-v="0">0 TX</button><button data-v="1">1 RX</button></span></div>
+        <div class="row" data-cap="gain"><span class="lbl">Gain</span><input id="gainL" class="num" placeholder="L 0-95"><input id="gainR" class="num" placeholder="R 0-95"><button data-act="gain">Set</button></div>
+        <div class="row"><button data-act="stat" data-cap="stat">Stat</button><button data-act="threads" data-cap="threads">Threads</button><button data-act="info">Info</button></div>
+        <p class="hint" data-cap="sample">Sample = gamma for normal measurement. Gain/port are overridden by the next sweep.</p>
       </details>
     </div>
 

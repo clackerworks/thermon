@@ -1,9 +1,32 @@
 # NanoVNA Web Control
 
-Compact, touch-friendly browser UI for the **NanoVNA / NanoVNA-H** (0.4.x firmware USB shell),
+Compact, touch-friendly browser UI for the **NanoVNA / NanoVNA-H** (0.4.x and DiSlord 1.2.x firmware USB shell),
 designed for small screens (phones, 3.5"–7" displays, 480×320 and up) in portrait or landscape.
 
 ## Run
+
+### Linux
+
+```bash
+./start.sh                          # uses .venv (or python3 + pyserial), auto-detects /dev/ttyACM0
+./start.sh --host 0.0.0.0           # also reachable from other devices on your LAN
+```
+
+Or manually:
+
+```bash
+python3 -m venv .venv
+./.venv/bin/pip install -r requirements.txt   # pyserial (not "serial")
+./.venv/bin/python server.py --open           # auto-detects the NanoVNA (USB 0483:5740), serves http://127.0.0.1:8765
+```
+
+If opening `/dev/ttyACM0` fails with permission denied, add your user to the `dialout` group and re-login:
+
+```bash
+sudo usermod -aG dialout "$USER"
+```
+
+### Windows
 
 ```powershell
 pip install -r requirements.txt     # pyserial
@@ -14,7 +37,7 @@ Or double-click `start.bat`.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--port COM4` | auto-detect | Serial port of the NanoVNA |
+| `--port /dev/ttyACM0` (`COM4`) | auto-detect | Serial port of the NanoVNA |
 | `--http-port 8765` | 8765 | Web server port |
 | `--host 0.0.0.0` | 127.0.0.1 | Bind address. Use `0.0.0.0` to open the UI from a phone/tablet on your LAN (`http://<pc-ip>:8765`). There is **no authentication**: anyone who can reach the port can control the VNA. |
 | `--open` | off | Open the UI in the default browser |
@@ -43,17 +66,19 @@ Only one program can own the serial port: close NanoVNA-Saver etc. while the ser
 
 Values accept SI suffixes: `145.5M`, `10k`, `1.2G`, scale `1n` (delay), E-delay `150` (ps) or `1.5n`.
 
-## Notes and firmware limitations (0.4.x)
+## Notes and firmware support (0.4.x & DiSlord 1.2.x)
 
-* 101 points, 10 kHz–1.5 GHz. Each `data` read waits for a sweep to finish, so the display updates about once per
+* On connect, the server inspects `info` and `help` to auto-detect firmware capabilities:
+  * **DiSlord 1.2.x**: enables IF bandwidth (`bandwidth`), smoothing (`smooth`), S21 offset (`s21offset`), TCXO (`tcxo`), on-device measurement mode (`measure`), extended trace formats (`|Z|`, `Z phase`, `Q`, `G/B/|Y|`, `Rp/Xp`, `Cs/Ls/Cp/Lp`, S21 series/shunt impedance), and readback of `power` and `offset`; hides removed 0.4.x-only commands (`cal in`, `sample`, `port`, `gain`, `stat`, `threads`) and works around the DiSlord 1.2.46 `sweep span`/`cw` command swap by issuing `sweep <start> <stop>`.
+  * **0.4.x**: shows `cal in` interpolation and `sample`/`port`/`gain`/`stat`/`threads` diagnostics; drive power and sample mode cannot be read back and reflect the last value set through this server.
+* 101 points (NanoVNA-H), 10 kHz–1.5 GHz. Each `data` read waits for a sweep to finish, so the display updates about once per
   sweep. S21 is only read when an S21 trace is shown.
-* Transform state, drive power and sample mode cannot be read back from the firmware; the UI shows the last value
-  set through this server (unknown until then).
+* Transform state cannot be read back from the firmware; the UI shows the last value set through this server.
 * Calibration steps wait for a fresh sweep after you press the button, and are measured with correction off.
   **Reset** also sets E-delay 0 and transform off. After **Done**, save to a slot: the firmware re-interpolates
   calibration from the last saved slot whenever the sweep range changes or a sweep is resumed.
 * **Single** (`scan`) leaves the sweep paused; press ▶ to resume.
-* `test`, `touchtest` and `exit` are blocked because they never return to the prompt.
+* `test`, `touchtest`, and `exit` are blocked because they never return to the prompt; `dump` and `scan_bin` are blocked because they stream raw binary output.
 
 ## HTTP API
 

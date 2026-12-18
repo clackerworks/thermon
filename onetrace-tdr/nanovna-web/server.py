@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""NanoVNA Web Control - compact browser UI for NanoVNA / NanoVNA-H (0.4.x USB shell).
+"""NanoVNA Web Control - compact browser UI for NanoVNA / NanoVNA-H (0.4.x & DiSlord 1.2.x USB shell).
 
 Usage:
-    python server.py                      # auto-detect the NanoVNA, serve on http://127.0.0.1:8765
-    python server.py --port COM4 --http-port 8765 --host 0.0.0.0 --open
+    python3 server.py                     # auto-detect the NanoVNA, serve on http://127.0.0.1:8765
+    python3 server.py --port /dev/ttyACM0 --http-port 8765 --host 0.0.0.0 --open
 """
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import math
 import os
 import re
+import signal
+import socket
+import sys
 import threading
 import time
 import webbrowser
@@ -26,10 +30,24 @@ PROMPT = b"ch> "
 CAPTURE_BYTES = 320 * 240 * 2
 NANOVNA_IDS = {(0x0483, 0x5740)}
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-# These never return to the prompt on 0.4.x firmware (endless loops / shell exit).
+# These never return to the prompt (endless loops / shell exit).
 BLOCKED = {"test", "touchtest", "exit"}
+# These stream raw binary data and would desync the text shell parser.
+BINARY_CMDS = {"dump", "scan_bin"}
 CMD_RE = re.compile(r"^[\x20-\x7e]{1,120}$")
 CAL_COLLECT = {"open", "short", "load", "isoln", "thru"}
+# Map DiSlord displayed trace names back to canonical shell trace keywords.
+TRACE_TYPE_ALIAS = {
+    "|z|": "z",
+    "z phase": "zp",
+    "|y|": "y",
+    "cs": "sc",
+    "ls": "sl",
+    "cp": "pc",
+    "lp": "pl",
+    "|zser|": "zser",
+    "|zsh|": "zsh",
+}
 MIME = {
     ".html": "text/html; charset=utf-8",
     ".js": "application/javascript; charset=utf-8",
@@ -43,6 +61,8 @@ MIME = {
 SHADOW_DEFAULTS = {
     "running": True, "power": None, "transform": None, "tdfunc": None,
     "tdwindow": None, "sample": None, "offset": None, "cw": None,
+    "bandwidth": None, "bandwidth_hz": None, "smooth": None,
+    "s21offset": None, "tcxo": None, "measure": None,
 }
 
 
@@ -58,7 +78,8 @@ def _num(text: str) -> float | None:
 def parse_sweep(lines):
     f0, f1, pts = (int(v) for v in lines[0].split()[:3])
     if f1 > 0:
-        start, stop, mode = f0, f1, "startstop"
+        start, stop = f0, f1
+        mode = "cw" if start == stop else "startstop"
     else:
         span = -f1
         start, stop = f0 - span // 2, f0 + span // 2
@@ -73,9 +94,55 @@ def parse_traces(lines):
         p = ln.split()
         if len(p) >= 5 and p[0].isdigit() and int(p[0]) < 4:
             i = int(p[0])
-            out[i] = {"id": i, "enabled": True, "type": p[1].lower(),
-                      "ch": int(p[2][-1]), "scale": float(p[3]), "refpos": float(p[4])}
+            raw_type = " ".join(p[1:-3]).lower()
+            ch_str = p[-3].upper()
+            if ch_str == "S11":
+                ch = 0
+            elif ch_str == "S21":
+                ch = 1
+            else:
+                ch = int(ch_str[-1]) if ch_str and ch_str[-1].isdigit() else 0
+            ttype = TRACE_TYPE_ALIAS.get(raw_type, raw_type)
+            if ttype == "q" and ch == 1:
+                ttype = "q21"
+            out[i] = {"id": i, "enabled": True, "type": ttype,
+                      "ch": ch, "scale": float(p[-2]), "refpos": float(p[-1])}
     return out
+
+
+def parse_caps(info_lines, help_lines):
+    cmds = set()
+    for ln in help_lines:
+        body = ln.split(":", 1)[1] if ln.lower().startswith("commands:") else ln
+        for tok in body.split():
+            if tok.replace("_", "").isalnum():
+                cmds.add(tok.lower())
+    dislord = any("dislord" in ln.lower() for ln in info_lines) or "bandwidth" in cmds
+    return {
+        "dislord": dislord,
+        "cmds": sorted(cmds),
+        "bandwidth": "bandwidth" in cmds,
+        "smooth": "smooth" in cmds,
+        "s21offset": "s21offset" in cmds,
+        "tcxo": "tcxo" in cmds,
+        "measure": "measure" in cmds,
+        "sample": "sample" in cmds,
+        "port": "port" in cmds,
+        "gain": "gain" in cmds,
+        "stat": "stat" in cmds,
+        "threads": "threads" in cmds,
+        "cal_in": not dislord,
+        "power_auto": 255 if dislord else -1,
+    }
+
+
+def _parse_int_field(lines, prefix):
+    for ln in lines:
+        if ln.lower().startswith(prefix):
+            tok = ln.split(":", 1)[1].strip().split()[0]
+            if tok.lstrip("-").isdigit():
+                return int(tok)
+    return None
 
 
 def parse_markers(lines):
@@ -138,16 +205,20 @@ class NanoVNA:
                 self.ser = serial.Serial(target, self.baud, timeout=0.05, write_timeout=2)
             except serial.SerialException as e:
                 self.ser = None
-                raise DeviceError(f"cannot open {target}: {e}") from e
+                hint = ""
+                if os.name == "posix" and getattr(e, "errno", None) == errno.EACCES:
+                    hint = " (permission denied: add your user to the dialout group, e.g. sudo usermod -aG dialout $USER, then re-login)"
+                raise DeviceError(f"cannot open {target}: {e}{hint}") from e
             self.port = target
             try:
                 self._sync()
-                ver, info = self._exchange(["version", "info"])
+                ver, info, help_lines = self._exchange(["version", "info", "help"])
             except DeviceError:
                 self.close()
                 raise
             board = next((ln.split(":", 1)[1].strip() for ln in info if ln.startswith("Board")), "NanoVNA")
-            self.ident = {"version": ver[0] if ver else "?", "board": board, "info": info}
+            caps = parse_caps(info, help_lines)
+            self.ident = {"version": ver[0] if ver else "?", "board": board, "info": info, "caps": caps}
             self.shadow = dict(SHADOW_DEFAULTS)
 
     def _ensure(self):
@@ -239,11 +310,24 @@ class NanoVNA:
                 sh["cw"] = None
                 sh["transform"] = sh["tdfunc"] = sh["tdwindow"] = None
             elif c == "power" and a:
-                sh["power"] = int(a[0])
+                v = int(a[0])
+                if v == -1 and self.ident.get("caps", {}).get("dislord"):
+                    v = 255
+                sh["power"] = v
             elif c == "offset" and a:
                 sh["offset"] = int(a[0])
             elif c == "sample" and a:
                 sh["sample"] = a[0]
+            elif c == "bandwidth" and a:
+                sh["bandwidth"] = int(a[0])
+            elif c == "smooth" and a:
+                sh["smooth"] = int(a[0])
+            elif c == "s21offset" and a:
+                sh["s21offset"] = float(a[0])
+            elif c == "tcxo" and a:
+                sh["tcxo"] = int(a[0])
+            elif c == "measure" and a:
+                sh["measure"] = a[0].lower()
             elif c == "transform":
                 for t in a:
                     if t in ("on", "off"):
@@ -262,6 +346,8 @@ class NanoVNA:
         head = line.split()[0].lower()
         if head in BLOCKED:
             raise ValueError(f"'{head}' is blocked: it never returns to the prompt on this firmware")
+        if head in BINARY_CMDS:
+            raise ValueError(f"'{head}' outputs raw binary data and is blocked in the text console")
         if head == "capture":
             raise ValueError("use the LCD tab (GET /api/capture) for screen capture")
         if head == "reset":
@@ -320,19 +406,28 @@ class NanoVNA:
                 self._exchange(["cal reset", "edelay 0", "transform off"])
                 self.shadow["transform"] = "off"
             elif step in CAL_COLLECT:
+                caps = self.ident.get("caps", {})
                 if not self.shadow["running"]:
                     self._exchange(["resume"])
                     self._track("resume")
                 status = self._exchange(["cal"])[0]
                 if status and "cal'ed" in status[0].split():
                     self._exchange(["cal off"])  # standards must be measured raw
-                self._exchange(["marker"])        # wait for the in-progress sweep to end
-                time.sleep(0.3)                   # let the next sweep start
-                self._exchange(["marker"], idle_timeout=10)  # ...and complete
-                self._exchange([f"cal {step}"], idle_timeout=10)
+                if caps.get("dislord"):
+                    # Wait for a fresh sweep even at low IF bandwidths.
+                    self._exchange(["data 0"], idle_timeout=30)
+                    time.sleep(0.1)
+                    self._exchange([f"cal {step}"], idle_timeout=30)
+                else:
+                    self._exchange(["marker"])        # wait for the in-progress sweep to end
+                    time.sleep(0.3)                   # let the next sweep start
+                    self._exchange(["marker"], idle_timeout=10)  # ...and complete
+                    self._exchange([f"cal {step}"], idle_timeout=10)
             elif step in ("done", "on", "off"):
-                self._exchange([f"cal {step}"], idle_timeout=10)
+                self._exchange([f"cal {step}"], idle_timeout=15)
             elif step in ("save", "recall", "in") and slot is not None and 0 <= slot <= 4:
+                if step == "in" and not self.ident.get("caps", {}).get("cal_in", True):
+                    raise ValueError("cal interpolate ('cal in') is not supported on DiSlord firmware; recall interpolates automatically")
                 line = f"cal in {slot}" if step == "in" else f"{step} {slot}"
                 self._exchange([line], idle_timeout=10)
                 self._track(line)
@@ -345,7 +440,7 @@ class NanoVNA:
         with self.priority():
             sw = parse_sweep(self._exchange(["sweep"])[0])
             line = f"scan {sw['start']} {sw['stop']}"
-            self._exchange([line], idle_timeout=15)
+            self._exchange([line], idle_timeout=30)
             self._track(line)
         return self.poll(s21, markers)
 
@@ -362,7 +457,7 @@ class NanoVNA:
             self._yield_to_commands()
             with self.lock:
                 self._ensure()
-                res.update(zip(st, self._exchange(st)))
+                res.update(zip(st, self._exchange(st, idle_timeout=15.0)))
         try:
             freqs = [int(x) for x in res["frequencies"] if x.isdigit()]
             n = len(freqs)
@@ -386,15 +481,67 @@ class NanoVNA:
 
     def device_info(self):
         with self.priority():
-            thr, vbo, vbat = self._exchange(["threshold", "vbat_offset", "vbat"])
-        threshold = next((int(ln.split(":")[1]) for ln in thr if ln.startswith("current:")), None)
-        return {
+            caps = self.ident.get("caps", {})
+            cmds = ["threshold", "vbat_offset", "vbat"]
+            if caps.get("dislord"):
+                cmds.extend(["power", "offset"])
+            if caps.get("bandwidth"):
+                cmds.append("bandwidth")
+            if caps.get("smooth"):
+                cmds.append("smooth")
+            if caps.get("s21offset"):
+                cmds.append("s21offset")
+            if caps.get("tcxo"):
+                cmds.append("tcxo")
+            raw = dict(zip(cmds, self._exchange(cmds)))
+
+        threshold = _parse_int_field(raw["threshold"], "current:")
+        vbo = raw["vbat_offset"]
+        vbat = raw["vbat"]
+        out = {
             "ok": True, "port": self.port, "ports": self.detect(), "ident": self.ident,
             "threshold": threshold,
             "vbat_offset": int(vbo[0]) if vbo and vbo[0].lstrip("-").isdigit() else None,
             "vbat": int(vbat[0].split()[0]) if vbat else None,
-            "shadow": dict(self.shadow),
         }
+        if "power" in raw:
+            pw = _parse_int_field(raw["power"], "power:")
+            if pw is not None:
+                self.shadow["power"] = pw
+                out["power"] = pw
+        if "offset" in raw:
+            ofs = _parse_int_field(raw["offset"], "current:")
+            if ofs is not None:
+                self.shadow["offset"] = ofs
+                out["offset"] = ofs
+        if "bandwidth" in raw:
+            for ln in raw["bandwidth"]:
+                m = re.search(r"bandwidth\s+(\d+)\s*\((\d+)\s*Hz\)", ln, re.I)
+                if m:
+                    self.shadow["bandwidth"] = int(m.group(1))
+                    self.shadow["bandwidth_hz"] = int(m.group(2))
+                    out["bandwidth"] = int(m.group(1))
+                    out["bandwidth_hz"] = int(m.group(2))
+                    break
+        if "smooth" in raw:
+            sm = _parse_int_field(raw["smooth"], "current:")
+            if sm is not None:
+                self.shadow["smooth"] = sm
+                out["smooth"] = sm
+        if "s21offset" in raw and raw["s21offset"]:
+            try:
+                val = float(raw["s21offset"][0].split()[0])
+                self.shadow["s21offset"] = val
+                out["s21offset"] = val
+            except ValueError:
+                pass
+        if "tcxo" in raw:
+            tx = _parse_int_field(raw["tcxo"], "current:")
+            if tx is not None:
+                self.shadow["tcxo"] = tx
+                out["tcxo"] = tx
+        out["shadow"] = dict(self.shadow)
+        return out
 
 
 VNA: NanoVNA  # set in main()
@@ -490,6 +637,29 @@ class Handler(BaseHTTPRequestHandler):
         self._dispatch(run)
 
 
+def _lan_ip() -> str | None:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 80))
+            ip = s.getsockname()[0]
+            return ip if ip and not ip.startswith("127.") else None
+    except OSError:
+        return None
+
+
+def _open_browser(url: str) -> None:
+    if os.name == "posix" and sys.platform != "darwin" and not (
+        os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+    ):
+        print(f"No graphical display detected; open {url} manually.", flush=True)
+        return
+    try:
+        if not webbrowser.open(url):
+            print(f"No runnable browser found; open {url} manually.", flush=True)
+    except webbrowser.Error:
+        print(f"No runnable browser found; open {url} manually.", flush=True)
+
+
 def main():
     global VNA
     ap = argparse.ArgumentParser(description="NanoVNA web control")
@@ -502,16 +672,27 @@ def main():
     VNA = NanoVNA(args.port)
     try:
         VNA.connect()
-        print(f"Connected: {VNA.port}  {VNA.ident['board']}  fw {VNA.ident['version']}")
+        print(f"Connected: {VNA.port}  {VNA.ident['board']}  fw {VNA.ident['version']}", flush=True)
     except DeviceError as e:
-        print(f"Warning: {e} - will retry when the UI connects")
+        print(f"Warning: {e} - will retry when the UI connects", flush=True)
 
     httpd = ThreadingHTTPServer((args.host, args.http_port), Handler)
     httpd.daemon_threads = True
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(
+            signal.SIGTERM,
+            lambda _sig, _frame: threading.Thread(target=httpd.shutdown, daemon=True).start(),
+        )
     url = f"http://{'127.0.0.1' if args.host in ('0.0.0.0', '') else args.host}:{args.http_port}/"
-    print(f"NanoVNA web UI: {url}   (Ctrl+C to stop)")
+    print(f"NanoVNA web UI: {url}   (Ctrl+C to stop)", flush=True)
+    if args.host in ("0.0.0.0", ""):
+        lan = _lan_ip()
+        if lan:
+            print(f"LAN URL:        http://{lan}:{args.http_port}/", flush=True)
     if args.open:
-        webbrowser.open(url)
+        t = threading.Timer(0.2, _open_browser, args=(url,))
+        t.daemon = True
+        t.start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
