@@ -88,7 +88,7 @@ summary { cursor: pointer; color: var(--muted); font-size: 12px; }
 .sub { font-size: 12px; font-weight: 600; margin: 8px 0 4px; padding-bottom: 2px; border-bottom: 1px solid var(--line); }
 .sub:first-child { margin-top: 0; }
 
-/* host TDR stored traces */
+/* Enhanced TDR stored traces */
 .rrow { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto 30px; gap: 4px; align-items: center; margin: 3px 0; }
 .rrow .rtog { padding: 0; font-size: 15px; }
 .rrow .rtog.off { opacity: .3; }

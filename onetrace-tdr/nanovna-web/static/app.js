@@ -39,7 +39,7 @@ const typeShort = t => TYPE_SHORT[t] || String(t || '').toUpperCase();
 const typeUnit = t => UNIT[t] ?? '';
 const DEFAULT_TRACES = [['logmag', 0], ['logmag', 1], ['smith', 0], ['phase', 1]];
 const isPolar = t => t === 'smith' || t === 'polar';
-const Z0 = 50, C0 = 299792458, FFT_SIZE = 256;
+const Z0 = 50, C0 = 299792458;
 const CAL_ITEMS = [['open', 'OPEN'], ['short', 'SHORT'], ['load', 'LOAD'], ['isoln', 'ISOLN'], ['thru', 'THRU'], ['Es', 'Es'], ['Er', 'Er'], ['Et', 'Et'], ["cal'ed", 'APPLIED']];
 const PRESETS = [
   ['Full 10k–1.5G', 10e3, 1.5e9], ['10k–300M', 10e3, 300e6], ['HF 1–30M', 1e6, 30e6], ['160m', 1.8e6, 2.0e6],
@@ -57,7 +57,7 @@ const S = {
   active: 0, cal: [], edelay: 0, vbat: null, shadow: { running: true },
   view: localStorage.getItem('view') || 'auto', vf: +(localStorage.getItem('vf') || 70),
   tab: localStorage.getItem('tab') || 'sweep', panelOpen: localStorage.getItem('panel') !== '0',
-  seq: 0, pollN: 0, markersDirty: true, busy: 0, drag: false, yTrace: null, series: [], hist: [], histPos: 0,
+  seq: 0, pollN: 0, markersDirty: true, busy: 0, drag: false, yTrace: null, series: [], hist: [], histPos: 0, tdCache: null,
 };
 
 /* ------------------------------------------------------------ utilities */
@@ -200,6 +200,7 @@ function applyPoll(d, seq0, single = false) {
   S.freqs = d.freqs; S.s11 = d.s11; S.s21 = d.s21;
   S.cal = d.cal; S.vbat = d.vbat;
   Object.assign(S.shadow, d.shadow);
+  S.tdCache = null;
   if (seq0 === S.seq) {            // ignore settings that may predate a local change
     d.traces.forEach((t, i) => { if (t.enabled) S.traces[i] = t; else S.traces[i].enabled = false; });
     if (d.markers && !S.drag) d.markers.forEach((m, i) => { if (m.enabled) S.markers[i] = m; else S.markers[i].enabled = false; });
@@ -214,7 +215,7 @@ function applyPoll(d, seq0, single = false) {
   if (S.shadow.transform != null) TDR.autoOff = false;
   if (S.view === 'tdr' && S.shadow.transform == null && !TDR.autoOff) {   // e.g. page or server restarted in TDR view
     TDR.autoOff = true;
-    send('transform off', { okMsg: 'device transform set to Freq for host TDR' });
+    send('transform off', { okMsg: 'device transform set to Freq for Enhanced TDR' });
   }
   renderAll();
 }
@@ -282,7 +283,26 @@ function calc(type, data, i) {
     default: return Math.hypot(re, im);  // linear, smith, polar (|Γ|, used for search)
   }
 }
-const traceData = t => (t.ch === 1 ? S.s21 : S.s11);
+function deviceTdrData() {
+  // The firmware does not report these settings; zero-valued property bits mean Bandpass / Normal by default.
+  const mode = ['impulse', 'step', 'bandpass'].includes(S.shadow.tdfunc) ? S.shadow.tdfunc : 'bandpass';
+  const win = ['minimum', 'normal', 'maximum'].includes(S.shadow.tdwindow) ? S.shadow.tdwindow : 'normal';
+  const cache = S.tdCache;
+  if (cache && cache.sourceS11 === S.s11 && cache.sourceS21 === S.s21 && cache.mode === mode && cache.win === win) return cache;
+  const size = tdrFftSize(S.freqs.length);
+  return S.tdCache = {
+    sourceS11: S.s11, sourceS21: S.s21,
+    s11: tdrDeviceTransform(S.s11, mode, win, size),
+    s21: S.s21 && tdrDeviceTransform(S.s21, mode, win, size),
+    mode, win,
+  };
+}
+const traceData = t => {
+  const raw = t.ch === 1 ? S.s21 : S.s11;
+  if (!tdOn()) return raw;
+  const transformed = deviceTdrData();
+  return t.ch === 1 ? transformed.s21 : transformed.s11;
+};
 function traceSeries(t) {
   const data = traceData(t);
   if (!data || !data.length) return null;
@@ -293,7 +313,7 @@ function yDiv(t, val) {
   const rp = 8 - t.refpos;
   return t.type === 'swr' ? rp + (1 - val) / t.scale : rp - val / t.scale;
 }
-const idxTime = i => (S.freqs.length > 1 ? i / ((S.freqs[1] - S.freqs[0]) * FFT_SIZE) : 0);
+const idxTime = i => (S.freqs.length > 1 ? i / ((S.freqs[1] - S.freqs[0]) * tdrFftSize(S.freqs.length)) : 0);
 const idxDist = i => idxTime(i) * C0 / 2 * S.vf / 100;
 const xText = i => (tdOn() ? `${si(idxTime(i), 's')} ${si(idxDist(i), 'm')}` : fmtFreq(S.freqs[i]));
 
@@ -568,20 +588,36 @@ function bindChart(cv, idxFn) {
   cv.addEventListener('pointercancel', end);
 }
 
-/* ------------------------------------------------------------- host TDR */
+/* ------------------------------------------- Enhanced TDR (computed in the browser) */
 const TDR_COLORS = ['#b0b4bb', '#00bfe7', '#ffa726', '#9ccc65', '#e7079f', '#ff7043', '#64b5f6', '#ce93d8'];
+const TDR_MODES = ['sig', 'step', 'env'];    // chart panels, top to bottom
+const TDR_AVG_COUNTS = [1, 3, 5, 10, 16];
 const lsNum = (k, d) => { const v = parseFloat(localStorage.getItem(k)); return Number.isFinite(v) ? v : d; };
+const lsBool = (k, d) => localStorage.getItem(k) == null ? d : localStorage.getItem(k) === '1';
 const TDR = {
-  avg: lsNum('tdrAvg', 3), range: lsNum('tdrRange', 60), floor: lsNum('tdrFloor', -50), thr: lsNum('tdrThr', -40),
+  avg: TDR_AVG_COUNTS.includes(lsNum('tdrAvg', 3)) ? lsNum('tdrAvg', 3) : 3,
+  avgMethod: localStorage.getItem('tdrAvgMethod') === 'mean' ? 'mean' : 'median',
+  range: lsNum('tdrRange', 60), floor: lsNum('tdrFloor', -50), thr: lsNum('tdrThr', -40),
   live: localStorage.getItem('tdrLive') !== '0', refs: loadRefs(), prevView: 'auto', autoOff: false,
   buf: [], freqs: [], key: '', ver: 0, liveKey: '', liveRes: null, cursor: null, drag: false, geom: null,
   base: localStorage.getItem('tdrBase') || '', diffKey: '', diffRes: null,
+  win: TDR_WINDOWS[localStorage.getItem('tdrWin')] ? localStorage.getItem('tdrWin') : 'hann', modes: loadTdrModes(),
+  showLabels: lsBool('tdrLabels', true), showThrLine: lsBool('tdrThrLine', true),
+  axis: ['time', 'm', 'ft'].includes(localStorage.getItem('tdrAxis')) ? localStorage.getItem('tdrAxis') : 'time',
 };
 const tdrCv = $('#tdr');
 const dbOf = v => 20 * Math.log10(Math.max(v, 1e-12));
 const tdrDist = t => si(t * 1e-9 * C0 / 2 * S.vf / 100, 'm', 3);
+const tdrAxisFactor = () => TDR.axis === 'time' ? 1 : C0 * 1e-9 / 2 * S.vf / 100 * (TDR.axis === 'ft' ? 3.280839895 : 1);
 const tdrAmp = (v, sig) => `${sig == null ? '' : sig < 0 ? '−' : '+'}${v.toFixed(3)} ${dbOf(v).toFixed(1).replace('-', '−')} dB`;
+const tdrSigned = v => `${v < 0 ? '−' : '+'}${Math.abs(v).toFixed(3)}`;
+const tdrZText = s => (s >= 1 ? '∞ Ω' : si(tdrImpedance(s), 'Ω', 3));
 const tdrColor = ref => TDR_COLORS[ref.color % TDR_COLORS.length];
+
+function loadTdrModes() {
+  const m = (localStorage.getItem('tdrModes') || 'sig,env').split(',').filter(k => TDR_MODES.includes(k));
+  return m.length ? m : ['sig', 'env'];
+}
 
 function loadRefs() {
   try {
@@ -616,7 +652,7 @@ function updateTdrSweeps(fresh) {
   if (S.freqs.length < 2 || !S.s11 || S.s11.length !== S.freqs.length) return;
   TDR.freqs = S.freqs;
   TDR.buf.push(S.s11);
-  if (TDR.buf.length > 5) TDR.buf.shift();
+  if (TDR.buf.length > 16) TDR.buf.shift();
   TDR.ver++;
 }
 function tdrLiveRes() {
@@ -624,10 +660,11 @@ function tdrLiveRes() {
   if (!TDR.buf.length || TDR.key !== tdrSetupKey()) {
     return { error: S.shadow.running ? 'waiting for sweep data' : 'paused - resume or press 1×' };
   }
-  const key = `${TDR.ver}|${TDR.avg}|${TDR.range}|${TDR.thr}`;
+  const key = `${TDR.ver}|${TDR.avg}|${TDR.avgMethod}|${TDR.range}|${TDR.thr}|${TDR.win}`;
   if (TDR.liveKey !== key) {
-    const k = Math.min(TDR.avg, TDR.buf.length), s11 = medianTrace(TDR.buf.slice(-k));
-    const r = tdrCompute(TDR.freqs, s11, TDR.range);
+    const k = Math.min(TDR.avg, TDR.buf.length), sweeps = TDR.buf.slice(-k);
+    const s11 = TDR.avgMethod === 'mean' ? meanTrace(sweeps) : medianTrace(sweeps);
+    const r = tdrCompute(TDR.freqs, s11, TDR.range, TDR.win);
     if (!r.error) Object.assign(r, { peaks: tdrPeaks(r, TDR.thr), k, s11 });
     TDR.liveKey = key;
     TDR.liveRes = r;
@@ -635,9 +672,9 @@ function tdrLiveRes() {
   return TDR.liveRes;
 }
 function tdrRefRes(ref) {
-  const key = `${TDR.range}|${TDR.thr}`;
+  const key = `${TDR.range}|${TDR.thr}|${TDR.win}`;
   if (ref._key !== key) {
-    const r = tdrCompute(ref.freqs, ref.s11, TDR.range);
+    const r = tdrCompute(ref.freqs, ref.s11, TDR.range, TDR.win);
     if (!r.error) r.peaks = tdrPeaks(r, TDR.thr);
     ref._res = r;
     ref._key = key;
@@ -657,12 +694,12 @@ function tdrDiff(src, base) {
   const err = tdrMismatch(src, base);
   if (err) return { error: err };
   const s11 = src.s11.map((v, i) => [v[0] - base.s11[i][0], v[1] - base.s11[i][1]]);
-  const r = tdrCompute(src.freqs, s11, TDR.range);
+  const r = tdrCompute(src.freqs, s11, TDR.range, TDR.win);
   if (!r.error) r.peaks = tdrPeaks(r, TDR.thr);
   return r;
 }
 function tdrRefDiff(ref, base) {
-  const key = `${TDR.range}|${TDR.thr}|${base.id}`;
+  const key = `${TDR.range}|${TDR.thr}|${TDR.win}|${base.id}`;
   if (ref._dkey !== key) {
     ref._dres = tdrDiff(ref, base);
     ref._dkey = key;
@@ -689,7 +726,7 @@ function tdrCurves() {
     out.push({ label: base ? `${ref.label} − ${base.label}` : ref.label, color: tdrColor(ref), r: base ? tdrRefDiff(ref, base) : tdrRefRes(ref) });
   }
   if (TDR.live) {
-    const r = base ? tdrLiveDiff(base) : tdrLiveRes(), name = r.k > 1 ? `Live (median ${r.k})` : 'Live';
+    const r = base ? tdrLiveDiff(base) : tdrLiveRes(), name = r.k > 1 ? `Live (${TDR.avgMethod} ${r.k})` : 'Live';
     out.push({ label: base ? `${name} − ${base.label}` : name, color: COLORS[0], r, live: true });
   }
   return out;
@@ -706,11 +743,12 @@ function drawTdr() {
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
   ctx.font = '10px ui-monospace, Consolas, monospace'; ctx.textBaseline = 'top'; ctx.textAlign = 'left';
   const curves = tdrCurves(), ok = curves.filter(c => !c.r.error), base = tdrBaseRef();
-  const info = (ok.find(c => c.live) || ok[0] || {}).r;
+  const info = (ok.find(c => c.live) || ok[0] || {}).r, lp = ok.some(c => c.r.sig);
   let y = 3;
   if (info) {
     ctx.fillStyle = MUTED;
-    ctx.fillText(`S11 TDR${base ? ' change vs baseline' : ''}  ${fmtFreq(info.start, 0)}–${fmtFreq(info.start + info.span, 0)}  ${info.n} pts  ~${(1e9 / info.span).toPrecision(2)} ns resolution  alias-free to ${info.maxDelay.toFixed(0)} ns`, 4, y);
+    const note = !lp && TDR.modes.some(m => m !== 'env') ? '  (impulse/step need start ≤ step/20)' : '';
+    ctx.fillText(`S11 TDR${base ? ' change vs baseline' : ''}  ${fmtFreq(info.start, 0)}–${fmtFreq(info.start + info.span, 0)}  ${info.n} pts  ${TDR_WINDOWS[info.win].name} window  ~${(1e9 / info.span).toPrecision(2)} ns resolution  alias-free to ${info.maxDelay.toFixed(0)} ns${note}`, 4, y);
     y += 13;
   }
   let x = 4;
@@ -730,11 +768,25 @@ function drawTdr() {
     return;
   }
   const end = Math.max(...ok.map(c => c.r.end)), X = t => L + W * t / end;
-  const showSig = avail >= 150 && ok.some(c => c.r.sig), gap = showSig ? 14 : 0;
-  const h1 = showSig ? Math.round((avail - gap) * 0.42) : 0;
-  const p1 = { T: y, H: h1 }, p2 = { T: y + h1 + gap, H: avail - h1 - gap };
+  let modes = TDR.modes.filter(m => m === 'env' || lp);
+  for (const k of ['step', 'sig']) if (modes.length > 1 && avail < 75 * modes.length) modes = modes.filter(m => m !== k);
+  if (!modes.length) {
+    ctx.fillStyle = MUTED; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('Impulse and step need a sweep from near DC (start ≤ step/20, e.g. 10 kHz–900 MHz): tick envelope', w / 2, y + avail / 2);
+    return;
+  }
+  const WT = { sig: 1, step: 1, env: 1.4 }, gap = 14, wsum = modes.reduce((a, m) => a + WT[m], 0);
+  const free = avail - gap * (modes.length - 1), P = {};
+  let pt = y;
+  modes.forEach((m, k) => {
+    const H = k < modes.length - 1 ? Math.round(free * WT[m] / wsum) : y + avail - pt;
+    P[m] = { T: pt, H };
+    pt += H + gap;
+  });
+  const first = P[modes[0]], last = P[modes[modes.length - 1]];
   TDR.geom = { L, W, end };
-  const xs = niceStep(end, Math.max(2, Math.floor(W / 48))), nx = Math.floor(end / xs + 1e-9);
+  const axisFactor = tdrAxisFactor(), axisEnd = end * axisFactor;
+  const xs = niceStep(axisEnd, Math.max(2, Math.floor(W / 48))), nx = Math.floor(axisEnd / xs + 1e-9);
   const frame = (p, yTicks, Y) => {
     ctx.strokeStyle = '#363636'; ctx.lineWidth = 1; ctx.beginPath();
     for (let k = 0; k <= nx; k++) { const px = Math.round(X(k * xs)) + 0.5; ctx.moveTo(px, p.T); ctx.lineTo(px, p.T + p.H); }
@@ -742,6 +794,17 @@ function drawTdr() {
     ctx.stroke();
     ctx.fillStyle = MUTED; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
     for (const v of yTicks) ctx.fillText(Math.abs(v) < 1e-12 ? '0' : String(+v.toPrecision(3)), L - 3, clamp(Y(v), p.T + 5, p.T + p.H - 5));
+  };
+  const linFrame = (p, lo, hi) => {
+    const Y = v => p.T + p.H * (hi - clamp(v, lo, hi)) / (hi - lo), ys = niceStep(hi - lo, Math.max(2, Math.floor(p.H / 16)), [1, 2.5, 5]), ticks = [];
+    for (let v = Math.ceil(lo / ys - 1e-9) * ys; v <= hi + 1e-9; v += ys) ticks.push(v);
+    frame(p, ticks, Y);
+    return Y;
+  };
+  const hline = (py, color, dash) => {
+    py = Math.round(py) + 0.5;
+    ctx.strokeStyle = color; ctx.lineWidth = 1; if (dash) ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(L, py); ctx.lineTo(L + W, py); ctx.stroke(); ctx.setLineDash([]);
   };
   const plot = (p, c, arr, Y) => {
     ctx.save(); ctx.beginPath(); ctx.rect(L, p.T, W, p.H); ctx.clip();
@@ -755,70 +818,91 @@ function drawTdr() {
     ctx.fillText(txt, L + W - 4, p.T + 3);
     return [L + W - tw - 6, p.T + 1, tw + 4, 13];
   };
-  if (showSig) {
+  // Changes vs a baseline are usually small: symmetric autoscale.
+  const symHi = key => {
+    let m = 0;
+    for (const c of ok) if (c.r[key]) for (const v of c.r[key]) m = Math.max(m, Math.abs(v));
+    return niceStep(Math.max(m, 0.01), 1, [1, 2, 2.5, 5]);
+  };
+  if (P.sig) {
     let lo = 0, hi = 0;
-    for (const c of ok) if (c.r.sig) for (const v of c.r.sig) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
-    if (base) {           // changes are usually small: symmetric autoscale instead of the ±0.25 minimum
-      hi = niceStep(Math.max(-lo, hi, 0.01), 1, [1, 2, 2.5, 5]); lo = -hi;
-    } else {
+    if (base) { hi = symHi('sig'); lo = -hi; } else {
+      for (const c of ok) if (c.r.sig) for (const v of c.r.sig) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
       lo = Math.min(-0.25, Math.floor(lo * 4) / 4); hi = Math.max(0.25, Math.ceil(hi * 4) / 4);
     }
-    const Y = v => p1.T + p1.H * (hi - v) / (hi - lo), ys = niceStep(hi - lo, Math.max(2, Math.floor(p1.H / 16)), [1, 2.5, 5]), ticks = [];
-    for (let v = Math.ceil(lo / ys - 1e-9) * ys; v <= hi + 1e-9; v += ys) ticks.push(v);
-    frame(p1, ticks, Y);
-    ctx.strokeStyle = '#6a6a6a'; ctx.beginPath(); ctx.moveTo(L, Math.round(Y(0)) + 0.5); ctx.lineTo(L + W, Math.round(Y(0)) + 0.5); ctx.stroke();
-    for (const c of ok) if (c.r.sig) plot(p1, c, c.r.sig, Y);
-    title(p1, base ? 'Signed change vs baseline (+ = toward open, − = toward short)' : 'Signed response (low-pass; +1 = open, −1 = short)');
+    const Y = linFrame(P.sig, lo, hi);
+    hline(Y(0), '#6a6a6a');
+    for (const c of ok) if (c.r.sig) plot(P.sig, c, c.r.sig, Y);
+    title(P.sig, base ? 'Signed change vs baseline (+ = toward open, − = toward short)' : 'Signed impulse (low-pass; +1 = open, −1 = short)');
   }
-  let top = 0;
-  for (const c of ok) for (const v of c.r.env) top = Math.max(top, dbOf(v));
-  top = Math.ceil(top / 10) * 10;
-  const bot = Math.min(TDR.floor, top - 10), dbs = p2.H * 10 / (top - bot) >= 14 ? 10 : 20, dbTicks = [];
-  const Y2 = db => p2.T + p2.H * clamp((top - db) / (top - bot), 0, 1);
-  for (let v = top; v >= bot - 1e-9; v -= dbs) dbTicks.push(v);
-  frame(p2, dbTicks, Y2);
-  if (TDR.thr > bot && TDR.thr < top) {
-    const py = Math.round(Y2(TDR.thr)) + 0.5;
-    ctx.strokeStyle = '#f0a02070'; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(L, py); ctx.lineTo(L + W, py); ctx.stroke(); ctx.setLineDash([]);
+  if (P.step) {
+    if (base) {
+      const hi = symHi('step'), Y = linFrame(P.step, -hi, hi);
+      hline(Y(0), '#6a6a6a');
+      for (const c of ok) if (c.r.step) plot(P.step, c, c.r.step, Y);
+    } else {
+      let zmax = 0;
+      for (const c of ok) if (c.r.step) for (const v of c.r.step) { const z = tdrImpedance(v); if (z < Infinity) zmax = Math.max(zmax, z); }
+      const Y = linFrame(P.step, 0, niceStep(clamp(zmax, 100, 250), 1, [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8]));
+      hline(Y(TDR_Z0), '#f0a02070', true);
+      for (const c of ok) if (c.r.step) plot(P.step, c, c.r.step, v => Y(tdrImpedance(v)));
+    }
+    title(P.step, base ? 'Step change vs baseline (+ = higher impedance)' : `Impedance from step (Ω; dashed = ${TDR_Z0} Ω)`);
   }
-  for (const c of ok) plot(p2, c, c.r.env, v => Y2(dbOf(v)));
-  const placed = [title(p2, base ? 'Change vs baseline (dB; 0 dB = full reflection)' : 'Envelope (dB; 0 dB = full reflection)')], labels = [];
-  for (const c of ok) for (const p of c.r.peaks || []) {
-    const px = X(p.t), py = Y2(dbOf(p.amp));
-    ctx.fillStyle = c.color; ctx.beginPath(); ctx.arc(px, py, 2.5, 0, 2 * Math.PI); ctx.fill();
-    labels.push({ px, py, amp: p.amp, color: c.color, txt: `${p.t.toFixed(2)} ns` });
-  }
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  for (const lb of labels.sort((a, b) => b.amp - a.amp)) {     // strongest first; skip labels that would overlap
-    const tw = ctx.measureText(lb.txt).width + 2, cx = clamp(lb.px, L + tw / 2, L + W - tw / 2);
-    for (const cy of [lb.py - 10, lb.py + 10]) {
-      const box = [cx - tw / 2, cy - 6, tw, 12];
-      if (box[1] < p2.T || box[1] + 12 > p2.T + p2.H) continue;
-      if (placed.some(b => box[0] < b[0] + b[2] && b[0] < box[0] + box[2] && box[1] < b[1] + b[3] && b[1] < box[1] + box[3])) continue;
-      placed.push(box);
-      ctx.fillStyle = lb.color; ctx.fillText(lb.txt, cx, cy);
-      break;
+  if (P.env) {
+    const p2 = P.env;
+    let top = 0;
+    for (const c of ok) for (const v of c.r.env) top = Math.max(top, dbOf(v));
+    top = Math.ceil(top / 10) * 10;
+    const bot = Math.min(TDR.floor, top - 10), dbs = p2.H * 10 / (top - bot) >= 14 ? 10 : 20, dbTicks = [];
+    const Y2 = db => p2.T + p2.H * clamp((top - db) / (top - bot), 0, 1);
+    for (let v = top; v >= bot - 1e-9; v -= dbs) dbTicks.push(v);
+    frame(p2, dbTicks, Y2);
+    if (TDR.showThrLine && TDR.thr > bot && TDR.thr < top) hline(Y2(TDR.thr), '#f0a02070', true);
+    for (const c of ok) plot(p2, c, c.r.env, v => Y2(dbOf(v)));
+    const placed = [title(p2, base ? 'Change vs baseline (dB; 0 dB = full reflection)' : 'Envelope (dB; 0 dB = full reflection)')], labels = [];
+    for (const c of ok) for (const p of c.r.peaks || []) {
+      const px = X(p.t), py = Y2(dbOf(p.amp));
+      ctx.fillStyle = c.color; ctx.beginPath(); ctx.arc(px, py, 2.5, 0, 2 * Math.PI); ctx.fill();
+      labels.push({ px, py, amp: p.amp, color: c.color, txt: `${p.t.toFixed(2)} ns` });
+    }
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const lb of labels.sort((a, b) => b.amp - a.amp)) {     // strongest first; skip labels that would overlap
+      const tw = ctx.measureText(lb.txt).width + 2, cx = clamp(lb.px, L + tw / 2, L + W - tw / 2);
+      for (const cy of [lb.py - 10, lb.py + 10]) {
+        const box = [cx - tw / 2, cy - 6, tw, 12];
+        if (box[1] < p2.T || box[1] + 12 > p2.T + p2.H) continue;
+        if (placed.some(b => box[0] < b[0] + b[2] && b[0] < box[0] + box[2] && box[1] < b[1] + b[3] && b[1] < box[1] + box[3])) continue;
+        placed.push(box);
+        if (TDR.showLabels) { ctx.fillStyle = lb.color; ctx.fillText(lb.txt, cx, cy); }
+        break;
+      }
     }
   }
   if (TDR.cursor != null && TDR.cursor <= end) {
     const px = Math.round(X(TDR.cursor)) + 0.5;
     ctx.strokeStyle = '#ffffffa0'; ctx.setLineDash([3, 3]); ctx.beginPath();
-    ctx.moveTo(px, showSig ? p1.T : p2.T); ctx.lineTo(px, p2.T + p2.H); ctx.stroke(); ctx.setLineDash([]);
+    ctx.moveTo(px, first.T); ctx.lineTo(px, last.T + last.H); ctx.stroke(); ctx.setLineDash([]);
   }
   ctx.fillStyle = MUTED; ctx.textBaseline = 'top'; ctx.textAlign = 'center';
-  const yb = p2.T + p2.H + 2;
+  const yb = last.T + last.H + 2;
   for (let k = 0; k <= nx; k++) {
-    const txt = String(+(k * xs).toFixed(3)), half = ctx.measureText(txt).width / 2;
-    ctx.fillText(txt, clamp(X(k * xs), half + 1, w - half - 1), yb);
+    const xv = k * xs, txt = String(+xv.toPrecision(3)), half = ctx.measureText(txt).width / 2;
+    ctx.fillText(txt, clamp(X(xv / axisFactor), half + 1, w - half - 1), yb);
   }
-  if (axisH > 14) ctx.fillText(`Round-trip delay (ns) · 1 ns ≈ ${tdrDist(1)} at VF ${S.vf}%`, L + W / 2, yb + 12);
+  if (axisH > 14) {
+    const label = TDR.axis === 'time' ? `Round-trip delay (ns) · 1 ns ≈ ${tdrDist(1)} at VF ${S.vf}%`
+      : `One-way distance (${TDR.axis}; VF ${S.vf}%)`;
+    ctx.fillText(label, L + W / 2, yb + 12);
+  }
 }
 
 function tdrReadout() {
-  const ok = tdrCurves().filter(c => !c.r.error), rows = [], t = TDR.cursor;
+  const ok = tdrCurves().filter(c => !c.r.error), rows = [], t = TDR.cursor, base = tdrBaseRef();
+  const stepTxt = r => (!TDR.modes.includes('step') || !r.stepAt ? '' : base ? ` · step ${tdrSigned(r.stepAt(t))}` : ` · ${tdrZText(r.stepAt(t))}`);
   if (t != null) {
     let h = `<div class="mrow act"><span class="v0"><span class="mk">⌖</span>${t.toFixed(2)} ns ${esc(tdrDist(t))}</span>`;
-    for (const c of ok) h += `<span class="v" style="color:${c.color}">${t <= c.r.end ? esc(tdrAmp(c.r.envAt(t), c.r.sigAt && c.r.sigAt(t))) : '—'}</span>`;
+    for (const c of ok) h += `<span class="v" style="color:${c.color}">${t <= c.r.end ? esc(tdrAmp(c.r.envAt(t), c.r.sigAt && c.r.sigAt(t)) + stepTxt(c.r)) : '—'}</span>`;
     rows.push(h + '</div>');
   }
   for (const c of ok) {
@@ -893,7 +977,7 @@ function tdrStore() {
   if (r.error) return toast(`cannot store: ${r.error}`, 'err');
   const label = ($('#tdrLabel').value.trim() || `Trace ${TDR.refs.length + 1}`).slice(0, 60), cal = S.cal.includes("cal'ed");
   tdrAddRef(label, TDR.freqs.slice(), r.s11.map(v => v.slice()),
-    `${new Date().toLocaleString()} · median ${r.k} · ${cal ? 'cal on' : 'no cal'}`, { cal, edelay: S.edelay });
+    `${new Date().toLocaleString()} · ${TDR.avgMethod} ${r.k} · ${cal ? 'cal on' : 'no cal'}`, { cal, edelay: S.edelay });
   $('#tdrLabel').value = '';
   toast(`stored "${label}"`, 'ok');
 }
@@ -909,6 +993,12 @@ async function tdrImport(e) {
 }
 function renderTdrHost() {
   segSet('tdrAvg', TDR.avg);
+  setVal($('#tdrAvgMethod'), TDR.avgMethod);
+  segSet('tdrWin', TDR.win);
+  $$('[data-tm]').forEach(cb => { cb.checked = TDR.modes.includes(cb.dataset.tm); });
+  $('#tdrLabels').checked = TDR.showLabels;
+  $('#tdrThrLine').checked = TDR.showThrLine;
+  setVal($('#tdrAxis'), TDR.axis);
   setVal($('#tdrRange'), TDR.range);
   setVal($('#tdrFloor'), TDR.floor);
   setVal($('#tdrThr'), TDR.thr);
@@ -975,7 +1065,7 @@ function renderHeader() {
   $('#calBadge').hidden = !S.cal.length;
   $('#calBadge').className = 'badge' + (applied ? ' on' : '');
   $('#calBadge').title = applied ? 'calibration applied' : 'calibration not applied';
-  $('#btnView').textContent = S.view.toUpperCase();
+  $('#btnView').textContent = S.view === 'tdr' ? 'E-TDR' : S.view.toUpperCase();
   $('#btnPanel').textContent = S.panelOpen ? '▾' : '▴';
 }
 
@@ -1426,8 +1516,8 @@ function setView(v) {
   localStorage.setItem('view', v);
   if (v === 'tdr' && prev !== 'tdr') {
     TDR.prevView = prev;
-    // Host TDR transforms frequency-domain S11 itself; the device transform would hand it time-domain data.
-    if (S.shadow.transform !== 'off') send('transform off', { okMsg: 'device transform set to Freq for host TDR' });
+    // Enhanced TDR transforms frequency-domain S11 itself; the device transform would hand it time-domain data.
+    if (S.shadow.transform !== 'off') send('transform off', { okMsg: 'device transform set to Freq for Enhanced TDR' });
   }
   renderAll();
 }
@@ -1509,7 +1599,11 @@ function init() {
 
   // transform / display
   const segCmd = (id, fmt) => { $('#' + id).onclick = e => { const b = e.target.closest('button'); if (b) send(fmt(b.dataset.v)); }; };
-  segCmd('tdOn', v => `transform ${v}`);
+  segCmd('tdOn', v => {
+    // Device TDR is drawn on the ordinary charts; Enhanced TDR needs Freq, so leave its chart.
+    if (v === 'on' && S.view === 'tdr') setView(TDR.prevView || 'auto');
+    return `transform ${v}`;
+  });
   segCmd('tdFunc', v => `transform ${v}`);
   segCmd('tdWin', v => `transform ${v}`);
   segCmd('powerSeg', v => `power ${v}`);
@@ -1535,12 +1629,35 @@ function init() {
     b.onclick = () => { const d = +b.dataset.ed; S.edelay = d === 0 ? 0 : S.edelay + d; send(`edelay ${+S.edelay.toFixed(3)}`); };
   });
 
-  // host TDR
+  // Enhanced TDR
   $('#tdrAvg').onclick = e => {
     const b = e.target.closest('button');
     if (!b) return;
     TDR.avg = +b.dataset.v; localStorage.setItem('tdrAvg', TDR.avg); renderAll();
   };
+  $('#tdrAvgMethod').onchange = e => {
+    TDR.avgMethod = e.target.value === 'mean' ? 'mean' : 'median';
+    localStorage.setItem('tdrAvgMethod', TDR.avgMethod); renderAll();
+  };
+  $('#tdrWin').onclick = e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    TDR.win = b.dataset.v; localStorage.setItem('tdrWin', TDR.win); renderAll();
+  };
+  for (const [id, key, storage] of [['#tdrLabels', 'showLabels', 'tdrLabels'], ['#tdrThrLine', 'showThrLine', 'tdrThrLine']]) {
+    $(id).onchange = e => { TDR[key] = e.target.checked; localStorage.setItem(storage, e.target.checked ? '1' : '0'); renderAll(); };
+  }
+  $('#tdrAxis').onchange = e => {
+    TDR.axis = ['time', 'm', 'ft'].includes(e.target.value) ? e.target.value : 'time';
+    localStorage.setItem('tdrAxis', TDR.axis); renderAll();
+  };
+  $$('[data-tm]').forEach(cb => {
+    cb.onchange = () => {
+      const m = TDR_MODES.filter(k => (k === cb.dataset.tm ? cb.checked : TDR.modes.includes(k)));
+      if (!m.length) { cb.checked = true; return toast('show at least one TDR panel', 'err'); }
+      TDR.modes = m; localStorage.setItem('tdrModes', m.join(',')); renderAll();
+    };
+  });
   for (const [id, key, lo, hi, msg] of [['#tdrRange', 'range', 1, 10000, 'range 1–10000 ns'], ['#tdrFloor', 'floor', -150, -10, 'floor −150 to −10 dB'], ['#tdrThr', 'thr', -150, 0, 'peak threshold −150 to 0 dB']]) {
     $(id).onchange = e => {
       const v = parseFloat(e.target.value);
